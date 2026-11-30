@@ -520,6 +520,49 @@
               cuando el lineup está publicado solo como imagen). Confirmá la correcta: se publica en
               la ficha del festival. Las descartadas no vuelven a aparecer.
             </p>
+
+            <div class="flyer-manual">
+              <button type="button" class="flyer-manual-toggle" id="flyer-manual-toggle" aria-expanded="true">
+                <span>Cargar flyer a mano</span>
+                <span class="flyer-manual-chevron" aria-hidden="true">▾</span>
+              </button>
+              <div id="flyer-manual-body" class="flyer-manual-body">
+                <p class="flyer-manual-help">
+                  Para casos donde la imagen no está en el HTML oficial (por ejemplo, un anuncio de
+                  Instagram). Pasá una URL pública o subí una imagen desde tu PC.
+                </p>
+                <div class="flyer-manual-row">
+                  <div class="form-group flyer-manual-search">
+                    <label for="flyer-manual-festival-search">Festival</label>
+                    <div class="search-container">
+                      <input type="text" id="flyer-manual-festival-search" class="search-input"
+                        placeholder="Buscar festival..." autocomplete="off">
+                      <div id="flyer-manual-festival-results" class="search-results" style="display: none;"></div>
+                    </div>
+                  </div>
+                  <div class="form-group flyer-manual-url">
+                    <label for="flyer-manual-url">URL de la imagen</label>
+                    <div class="flyer-manual-inline">
+                      <input type="url" id="flyer-manual-url" class="form-input" placeholder="https://.../cartel.jpg">
+                      <button type="button" id="flyer-manual-url-save" class="btn-secondary">Guardar URL</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="form-group flyer-manual-file-group">
+                  <label for="flyer-manual-file">O subí una imagen (JPG/PNG/WebP, ≤ 5 MB)</label>
+                  <div class="flyer-manual-inline">
+                    <input type="file" id="flyer-manual-file" class="form-input" accept="image/jpeg,image/png,image/webp">
+                    <button type="button" id="flyer-manual-upload" class="btn-primary">Subir imagen</button>
+                  </div>
+                </div>
+                <img id="flyer-manual-preview" class="edit-flyer-preview" alt="Vista previa del flyer" style="display: none;">
+                <p id="flyer-manual-status" class="flyer-manual-status"></p>
+                <div class="flyer-manual-actions">
+                  <button type="button" id="flyer-manual-extract" class="btn-extract-flyer" style="display: none;">Extraer lineup del flyer</button>
+                </div>
+              </div>
+            </div>
+
             <div id="admin-flyers" class="admin-flyers">
               <!-- Las candidatas se cargan dinamicamente -->
             </div>

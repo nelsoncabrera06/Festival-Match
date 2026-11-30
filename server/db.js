@@ -897,12 +897,14 @@ function rowToReportItem(row) {
     endsOn: row.ends_on,
     lineupStatus: row.lineup_status,
     artistCount: row.artist_count,
+    flyer: row.flyer || null,
   };
 }
 
 async function getFestivalsEndedBefore(fecha) {
   const result = await pool.query(
     `SELECT id, name, dates, ends_on::text AS ends_on, lineup_status,
+            flyer,
             COALESCE(array_length(lineup, 1), 0) AS artist_count
        FROM festivals
       WHERE ends_on IS NOT NULL

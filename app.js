@@ -39,6 +39,11 @@ const app = express();
 // cookie de sesion que leen los middlewares de auth.
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
+// Upload de flyers: la imagen viaja como cuerpo binario (Content-Type image/*).
+// express.json() la ignora por el content-type; este parser específico deja el
+// Buffer en req.body solo para esa ruta. Límite 6 MB, la validación real (5 MB)
+// está en server/supabaseStorage.js.
+app.use('/api/admin/flyer-upload', express.raw({ type: 'image/*', limit: '6mb' }));
 app.use(cookieParser());
 
 // Solo sirve en dev local: en Vercel `express.static()` se ignora y los estaticos

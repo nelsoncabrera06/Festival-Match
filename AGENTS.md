@@ -450,9 +450,45 @@ soporte irregular de salida estructurada), aunque sirven para una comparación p
       costo ~USD 0,00044-0,0007 por corrida. Se creó la propuesta id 25 (pending) para revisar. La
       ruta está cubierta en `npm run test:extract` con fetch simulado (prompt, `image_url`, hash y
       normalización de fechas), sin red.
-- [ ] **Acción de deploy:** `OPENROUTER_API_KEY` tiene que estar también en **Vercel → Environment
-      Variables** (hoy está en `.env` local y en el secret de GitHub Actions, no en Vercel). Sin
-      eso, el botón devuelve "Falta OPENROUTER_API_KEY en el entorno".
+- [x] **Acción de deploy resuelta (30/11/2026):** Nelson agregó `OPENROUTER_API_KEY` a Vercel.
+      El botón "Extraer flyer" ya funciona en producción.
+
+### Flyer manual y subida a Supabase Storage (30/11/2026)
+
+- [x] **Cargar flyer a mano** en Admin → Flyers: panel **colapsable** (click en el título), con
+      **buscador de festival** (mismo patrón que "Buscar Festival...", por nombre/ciudad/país) a la
+      izquierda y **URL** a la derecha; **subida de imagen desde la PC** debajo. El botón dice
+      "Subir imagen" y pasa a **"Enviar"** cuando hay un archivo elegido. La URL reusa el
+      `PUT /api/admin/festivals/:id`; el archivo va a Storage.
+- [x] **Subida desde la PC:** `server/supabaseStorage.js` sube a Supabase Storage (bucket
+      `festival-flyers`) y guarda la URL pública en `festivals.flyer`. Endpoint
+      `POST /api/admin/flyer-upload?festival=<id>` (requireAuth + requireAdmin) con cuerpo binario
+      `image/*`; el parser `express.raw({ limit: '6mb' })` está en `app.js`. Acepta JPG/PNG/WebP
+      hasta **5 MB**.
+- [x] **Variables:** solo hace falta `SUPABASE_SERVICE_ROLE_KEY` (o `SUPABASE_SECRET_KEY`), server
+      only. `SUPABASE_URL` **no es obligatoria**: se deriva del username de `DATABASE_URL`
+      (`postgres.<project-ref>`); en este proyecto da `https://ujtkurimrtonnqeizucr.supabase.co`.
+      La `DATABASE_URL` sola no sirve para Storage: es Postgres, no la API HTTP.
+- [x] El módulo **verifica que el bucket exista y sea público** antes de subir; si no, devuelve un
+      error claro ("El bucket no es público"). La ficha usa la URL pública sin token.
+- [x] Botón **"Extraer lineup del flyer"** en el mismo formulario tras guardar/subir; también
+      aparece en la tabla de Festivales. Flujo completo: subir imagen → extraer → propuesta →
+      aprobar.
+- [x] **Limpieza:** el rollover borra el objeto de Storage (best-effort) antes de poner
+      `flyer = NULL`; si la URL es externa (NOS Alive), el helper no hace nada.
+- [x] Tests `npm run test:storage` (URL/key, tipos, path, subida, bucket privado/inexistente,
+      validaciones y borrado). Pasan todos los demás.
+- [x] **Config local verificada (30/11/2026):** bucket `festival-flyers` público y
+      `SUPABASE_SERVICE_ROLE_KEY` (`sb_secret_...`) en `.env`. Prueba real: subida de un PNG 1x1,
+      GET público 200 `image/png`, borrado y listado del bucket en 0 objetos. `SUPABASE_URL` se
+      derivó bien (`https://ujtkurimrtonnqeizucr.supabase.co`).
+- [ ] **Falta en Vercel:** agregar `SUPABASE_SERVICE_ROLE_KEY` a Environment Variables (Production).
+      `SUPABASE_URL` es opcional (se deriva de `DATABASE_URL`).
+- [x] **Caso Quilmes Rock (diagnóstico 30/11/2026):** la fuente oficial es
+      `https://www.quilmesrock.com.ar/faqs` y se revisó hoy (HTTP 200, sin errores); el FAQ no
+      publica la grilla. El lineup está solo en Instagram, y el radar no lee Instagram (CDN 403).
+      Por eso sigue `unannounced` con 0 artistas. Con "Cargar flyer a mano" se puede subir la
+      captura del post, extraer el lineup con visión y aprobarlo.
 
 ### Radar de lineups — paso 18: datos de festivales en hiatus (09/11/2026)
 

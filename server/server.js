@@ -73,6 +73,7 @@ const db = require('./db');
 const auth = require('./auth');
 const { buildRolloverReport } = require('./rolloverReport');
 const { extractFromFlyer } = require('./lineupExtractor');
+const { uploadFlyer } = require('./supabaseStorage');
 const bcrypt = require('bcryptjs');
 const SALT_ROUNDS = 10;
 
@@ -807,6 +808,41 @@ function registerServer(app) {
     } catch (err) {
       console.error('Error descartando candidata a flyer:', err.message);
       res.status(500).json({ error: 'Error al descartar la candidata' });
+    }
+  });
+
+  // Subir una imagen de flyer desde la PC del admin (multipart binario).
+  //
+  // La imagen NO se guarda en el filesystem de Vercel: se sube a Supabase
+  // Storage (bucket público `festival-flyers`) y en `festivals.flyer` queda la
+  // URL pública. El parser `express.raw` está en app.js.
+  app.post('/api/admin/flyer-upload', auth.requireAuth, requireAdmin, async (req, res) => {
+    const festivalId = typeof req.query.festival === 'string' ? req.query.festival.trim() : '';
+    if (!festivalId) {
+      return res.status(400).json({ error: 'Falta el festival (?festival=<id>)' });
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      return res.status(400).json({ error: 'No se recibió ninguna imagen.' });
+    }
+
+    try {
+      const festival = await db.getFestivalById(festivalId);
+      if (!festival) {
+        return res.status(404).json({ error: 'Festival no encontrado' });
+      }
+
+      const uploaded = await uploadFlyer({
+        festivalId,
+        buffer: req.body,
+        contentType: req.headers['content-type'] || '',
+      });
+      const updated = await db.updateFestival(festivalId, { flyer: uploaded.url });
+
+      res.json({ success: true, flyer: uploaded.url, path: uploaded.path, festival: updated });
+    } catch (err) {
+      const validation = /Formato|5 MB|vacía|Falta SUPABASE|No se recibió/.test(err.message);
+      console.error('Error subiendo flyer:', err.message);
+      res.status(validation ? 400 : 500).json({ error: err.message || 'Error al subir el flyer' });
     }
   });
 

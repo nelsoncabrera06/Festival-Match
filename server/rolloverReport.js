@@ -10,9 +10,11 @@
 // el proceso se cae a mitad de camino, lo que se alcance a imprimir sigue
 // mostrando el estado real del catalogo.
 //
-// No hay IA ni llamadas de red aca. Todo sale de SQL.
+// No hay IA. Todo sale de SQL; con `apply` ademas se borran (best-effort) los
+// flyers subidos a Supabase Storage para no dejar objetos huerfanos.
 
 const db = require('./db');
+const { deleteFlyerByUrl } = require('./supabaseStorage');
 
 const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const DIAS_DE_HOY = /^\d{4}-\d{2}-\d{2}$/;
@@ -167,6 +169,16 @@ async function buildRolloverReport(options = {}) {
     for (const f of candidatosDb) {
       try {
         const nextYear = Number(f.endsOn.slice(0, 4)) + 1;
+        // Flyers subidos a Storage: se borra el objeto antes de soltar la URL.
+        // Si la URL es externa (NOS Alive) el helper no hace nada. Un fallo de
+        // Storage no debe frenar el rollover.
+        if (f.flyer) {
+          try {
+            await deleteFlyerByUrl({ url: f.flyer });
+          } catch (err) {
+            console.warn(`No se pudo borrar el flyer de ${f.id}: ${err.message}`);
+          }
+        }
         const actualizado = await db.rolloverFestival(f.id, nextYear);
         // null = alguien lo rotó entre el SELECT y el UPDATE. No es un error:
         // el WHERE del UPDATE lo hizo idempotente.

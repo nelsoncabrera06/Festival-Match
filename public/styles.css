@@ -3296,6 +3296,111 @@ html.route-boot #loading { display: flex !important; }
 }
 
 /* Admin - Flyers sugeridos por el radar (migracion 025) */
+.flyer-manual {
+  margin-top: 16px;
+  padding: 18px;
+  background: var(--bg-secondary);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius);
+}
+
+.flyer-manual-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flyer-manual-chevron {
+  display: inline-block;
+  color: var(--text-muted);
+  transition: transform 0.2s ease;
+}
+
+.flyer-manual-toggle[aria-expanded="false"] .flyer-manual-chevron {
+  transform: rotate(-90deg);
+}
+
+.flyer-manual-body {
+  margin-top: 14px;
+}
+
+.flyer-manual-body .form-group {
+  margin-bottom: 0;
+}
+
+.flyer-manual-help {
+  margin: 0 0 14px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.flyer-manual-row {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(280px, 1.2fr);
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 14px;
+}
+
+.flyer-manual-search {
+  min-width: 0;
+}
+
+.flyer-manual-search .search-container {
+  margin-bottom: 0;
+}
+
+@media (max-width: 700px) {
+  .flyer-manual-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.flyer-manual-inline {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.flyer-manual-inline .form-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.flyer-manual-inline button {
+  white-space: nowrap;
+}
+
+.flyer-manual-status {
+  margin: 10px 0 0;
+  min-height: 16px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.flyer-manual-status.error {
+  color: #ff6b6b;
+}
+
+.flyer-manual-status.ok {
+  color: var(--accent);
+}
+
+.flyer-manual-actions {
+  margin-top: 10px;
+}
+
 .admin-flyers {
   display: flex;
   flex-direction: column;

@@ -41,6 +41,7 @@ let adminUsersData = []; // Cache de usuarios para admin
 let adminProposalsData = []; // Cache de propuestas de lineup para admin
 let adminFactsData = []; // Cache de propuestas de datos para admin
 let adminFlyerCandidatesData = []; // Cache de candidatas a flyer para admin
+let flyerManualFestivalId = ''; // Festival elegido en "Cargar flyer a mano"
 let userToDelete = null; // Usuario pendiente de eliminar
 
 // Mapeo de códigos de país a nombres con banderas
@@ -291,6 +292,17 @@ function cacheElements() {
   elements.adminFlyersSection = document.getElementById('admin-flyers-section');
   elements.adminFlyers = document.getElementById('admin-flyers');
   elements.adminFlyersPendingBadge = document.getElementById('admin-flyers-pending-badge');
+  elements.flyerManualToggle = document.getElementById('flyer-manual-toggle');
+  elements.flyerManualBody = document.getElementById('flyer-manual-body');
+  elements.flyerManualFestivalSearch = document.getElementById('flyer-manual-festival-search');
+  elements.flyerManualFestivalResults = document.getElementById('flyer-manual-festival-results');
+  elements.flyerManualUrl = document.getElementById('flyer-manual-url');
+  elements.flyerManualUrlSave = document.getElementById('flyer-manual-url-save');
+  elements.flyerManualFile = document.getElementById('flyer-manual-file');
+  elements.flyerManualUpload = document.getElementById('flyer-manual-upload');
+  elements.flyerManualExtract = document.getElementById('flyer-manual-extract');
+  elements.flyerManualPreview = document.getElementById('flyer-manual-preview');
+  elements.flyerManualStatus = document.getElementById('flyer-manual-status');
   elements.adminUsersSection = document.getElementById('admin-users-section');
   elements.adminUsersTbody = document.getElementById('admin-users-tbody');
   elements.adminUsersCount = document.getElementById('admin-users-count');
@@ -553,6 +565,26 @@ function setupEventListeners() {
 
   // Admin - candidatas a flyer
   elements.adminFlyers?.addEventListener('click', handleFlyerCandidateAction);
+  elements.flyerManualUrl?.addEventListener('input', updateFlyerManualPreview);
+  elements.flyerManualFile?.addEventListener('change', updateFlyerManualPreview);
+  elements.flyerManualFestivalSearch?.addEventListener('input', handleFlyerManualFestivalSearch);
+  elements.flyerManualFestivalSearch?.addEventListener('focus', () => {
+    renderFlyerManualFestivalResults(elements.flyerManualFestivalSearch.value || '');
+  });
+  elements.flyerManualUrlSave?.addEventListener('click', saveManualFlyerUrl);
+  elements.flyerManualUpload?.addEventListener('click', uploadManualFlyer);
+  elements.flyerManualExtract?.addEventListener('click', () => {
+    if (flyerManualFestivalId) extractLineupFromFlyer(flyerManualFestivalId);
+  });
+  elements.flyerManualToggle?.addEventListener('click', toggleFlyerManual);
+  // Cerrar el buscador de festival al clickear afuera.
+  document.addEventListener('click', (event) => {
+    const results = elements.flyerManualFestivalResults;
+    if (!results) return;
+    if (elements.flyerManualFestivalSearch?.contains(event.target)) return;
+    if (results.contains(event.target)) return;
+    results.style.display = 'none';
+  });
 
   // Edit Festival Modal
   elements.editFestivalModalClose?.addEventListener('click', closeEditFestivalModal);
@@ -1032,13 +1064,223 @@ async function handleFlyerCandidateAction(event) {
     await loadAdminFlyerCandidates();
     loadFlyerPendingCount();
     if (action === 'confirm') {
-      // Refrescar el cache de festivales para que el modal muestre el flyer nuevo.
+      // Refrescar el cache de festivales para que el modal y el formulario
+      // manual vean el flyer nuevo.
       await loadAdminFestivals();
+      updateManualExtractButton();
     }
   } catch (err) {
     alert(err.message || 'Error al actualizar el flyer');
     button.disabled = false;
     button.textContent = originalText;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Flyer manual: URL o imagen desde la PC (Supabase Storage)
+// ---------------------------------------------------------------------------
+
+function toggleFlyerManual() {
+  const toggle = elements.flyerManualToggle;
+  const body = elements.flyerManualBody;
+  if (!toggle || !body) return;
+  const expanded = toggle.getAttribute('aria-expanded') !== 'false';
+  toggle.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+  body.hidden = expanded;
+}
+
+function updateFlyerUploadButtonLabel() {
+  if (!elements.flyerManualUpload) return;
+  const hasFile = Boolean(elements.flyerManualFile?.files?.[0]);
+  elements.flyerManualUpload.textContent = hasFile ? 'Enviar' : 'Subir imagen';
+}
+
+function renderFlyerManualFestivalResults(query = '') {
+  const results = elements.flyerManualFestivalResults;
+  if (!results) return;
+
+  const normalized = normalizeString(query);
+  const matches = adminFestivalsData
+    .filter((festival) => {
+      if (!normalized) return true;
+      const countryName = (COUNTRY_INFO[festival.country] || {}).name || festival.country;
+      const searchable = [festival.name, festival.location, festival.city, festival.country, countryName]
+        .filter(Boolean)
+        .map(normalizeString)
+        .join(' ');
+      return searchable.includes(normalized);
+    })
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'es'))
+    .slice(0, 12);
+
+  if (!matches.length) {
+    results.innerHTML = '<div class="search-empty">No se encontraron festivales</div>';
+    results.style.display = 'block';
+    return;
+  }
+
+  results.innerHTML = matches.map((festival) => {
+    const countryInfo = COUNTRY_INFO[festival.country] || { flag: '', name: festival.country || '' };
+    const place = [festival.city, countryInfo.name].filter(Boolean).join(', ');
+    return `
+      <div class="search-result-item" data-id="${escapeHtml(festival.id)}">
+        <div class="search-result-name">${escapeHtml(festival.name || festival.id)}</div>
+        <div class="search-result-info">${countryInfo.flag} ${escapeHtml(place)}</div>
+      </div>
+    `;
+  }).join('');
+  results.style.display = 'block';
+
+  results.querySelectorAll('.search-result-item').forEach((item) => {
+    item.addEventListener('click', () => selectFlyerManualFestival(item.dataset.id));
+  });
+}
+
+function handleFlyerManualFestivalSearch() {
+  // Al escribir se invalida la selección anterior: hay que elegir una opción
+  // de la lista para que el ID sea inequívoco.
+  flyerManualFestivalId = '';
+  updateManualExtractButton();
+  renderFlyerManualFestivalResults(elements.flyerManualFestivalSearch?.value || '');
+}
+
+function selectFlyerManualFestival(festivalId) {
+  const festival = adminFestivalsData.find(f => f.id === festivalId);
+  if (!festival) return;
+
+  flyerManualFestivalId = festival.id;
+  if (elements.flyerManualFestivalSearch) {
+    elements.flyerManualFestivalSearch.value = festival.name || festival.id;
+  }
+  if (elements.flyerManualFestivalResults) {
+    elements.flyerManualFestivalResults.style.display = 'none';
+  }
+  updateManualExtractButton();
+  setFlyerManualStatus('');
+}
+
+function updateManualExtractButton() {
+  const button = elements.flyerManualExtract;
+  if (!button) return;
+  const festival = adminFestivalsData.find(f => f.id === flyerManualFestivalId);
+  const hasFlyer = Boolean(festival && festival.flyer);
+  button.style.display = hasFlyer ? 'inline-block' : 'none';
+}
+
+function setFlyerManualStatus(message, type = '') {
+  const status = elements.flyerManualStatus;
+  if (!status) return;
+  status.textContent = message || '';
+  status.classList.toggle('error', type === 'error');
+  status.classList.toggle('ok', type === 'ok');
+}
+
+function updateFlyerManualPreview() {
+  const img = elements.flyerManualPreview;
+  if (!img) return;
+
+  updateFlyerUploadButtonLabel();
+  const file = elements.flyerManualFile?.files?.[0];
+  if (file) {
+    if (img.dataset.objectUrl) URL.revokeObjectURL(img.dataset.objectUrl);
+    const objectUrl = URL.createObjectURL(file);
+    img.dataset.objectUrl = objectUrl;
+    img.src = objectUrl;
+    img.style.display = 'block';
+    return;
+  }
+
+  if (img.dataset.objectUrl) {
+    URL.revokeObjectURL(img.dataset.objectUrl);
+    delete img.dataset.objectUrl;
+  }
+
+  try {
+    const url = new URL(elements.flyerManualUrl?.value.trim());
+    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Protocolo no permitido');
+    img.src = url.toString();
+    img.style.display = 'block';
+  } catch {
+    img.removeAttribute('src');
+    img.style.display = 'none';
+  }
+}
+
+async function saveManualFlyerUrl() {
+  const festivalId = flyerManualFestivalId;
+  const url = elements.flyerManualUrl?.value.trim();
+  if (!festivalId) return setFlyerManualStatus('Elegí un festival de la lista.', 'error');
+  if (!url) return setFlyerManualStatus('Pegá una URL de imagen.', 'error');
+
+  const button = elements.flyerManualUrlSave;
+  const original = button?.textContent;
+  if (button) { button.disabled = true; button.textContent = 'Guardando...'; }
+  setFlyerManualStatus('Guardando...');
+
+  try {
+    const response = await fetch(`/api/admin/festivals/${encodeURIComponent(festivalId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ flyer: url }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Error al guardar el flyer');
+
+    await loadAdminFestivals();
+    updateManualExtractButton();
+    setFlyerManualStatus('Flyer guardado. Ya podés extraer el lineup del flyer.', 'ok');
+  } catch (err) {
+    setFlyerManualStatus(err.message || 'Error al guardar el flyer', 'error');
+  } finally {
+    if (button) { button.disabled = false; button.textContent = original; }
+  }
+}
+
+async function uploadManualFlyer() {
+  const festivalId = flyerManualFestivalId;
+  const file = elements.flyerManualFile?.files?.[0];
+  if (!festivalId) return setFlyerManualStatus('Elegí un festival de la lista.', 'error');
+  if (!file) return setFlyerManualStatus('Elegí una imagen de tu PC.', 'error');
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    return setFlyerManualStatus('Formato no permitido. Usá JPG, PNG o WebP.', 'error');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    return setFlyerManualStatus('La imagen supera los 5 MB.', 'error');
+  }
+
+  const button = elements.flyerManualUpload;
+  const original = button?.textContent;
+  if (button) { button.disabled = true; button.textContent = 'Subiendo...'; }
+  setFlyerManualStatus('Subiendo imagen...');
+  let success = false;
+
+  try {
+    const response = await fetch(`/api/admin/flyer-upload?festival=${encodeURIComponent(festivalId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type },
+      credentials: 'include',
+      body: file,
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Error al subir el flyer');
+
+    await loadAdminFestivals();
+    updateManualExtractButton();
+    if (elements.flyerManualUrl) elements.flyerManualUrl.value = data.flyer || '';
+    if (elements.flyerManualFile) elements.flyerManualFile.value = '';
+    updateFlyerManualPreview();
+    setFlyerManualStatus('Flyer subido y guardado. Ya podés extraer el lineup del flyer.', 'ok');
+    success = true;
+  } catch (err) {
+    setFlyerManualStatus(err.message || 'Error al subir el flyer', 'error');
+  } finally {
+    if (button) {
+      button.disabled = false;
+      // Si se subió, el archivo se limpió y el botón vuelve a "Subir imagen".
+      if (success) updateFlyerUploadButtonLabel();
+      else button.textContent = original;
+    }
   }
 }
 
@@ -1538,6 +1780,13 @@ function switchAdminTab(tab) {
   }
   if (tab === 'flyers') {
     loadAdminFlyerCandidates();
+    // El select de "Cargar flyer a mano" necesita todos los festivales. Si el
+    // admin entra directo al tab sin pasar por Festivales, se cargan acá.
+    if (adminFestivalsData.length === 0) {
+      loadAdminFestivals().then(updateManualExtractButton);
+    } else {
+      updateManualExtractButton();
+    }
   }
   if (tab === 'proposals') {
     loadAdminProposals();
@@ -1796,7 +2045,8 @@ async function extractLineupFromFlyer(festivalId) {
     return;
   }
 
-  const button = document.querySelector(`button.btn-extract-flyer[onclick*="'${festivalId}'"]`);
+  const button = document.querySelector(`button.btn-extract-flyer[onclick*="'${festivalId}'"]`)
+    || (flyerManualFestivalId === festivalId ? elements.flyerManualExtract : null);
   const originalText = button ? button.textContent : '';
   if (button) {
     button.disabled = true;

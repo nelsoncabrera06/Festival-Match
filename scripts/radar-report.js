@@ -104,6 +104,19 @@ function mapPending(row) {
   };
 }
 
+function mapFlyerCandidate(row) {
+  return {
+    id: Number(row.id),
+    festivalId: row.festival_id,
+    festivalName: row.festival_name,
+    imageUrl: row.image_url,
+    sourceUrl: row.source_url,
+    score: row.score === null ? null : Number(row.score),
+    reasons: Array.isArray(row.reasons) ? row.reasons : [],
+    firstSeenAt: row.first_seen_at,
+  };
+}
+
 function mapApproved(row) {
   return {
     id: Number(row.id),
@@ -141,9 +154,29 @@ async function loadProposalState(client) {
         ORDER BY p.reviewed_at DESC, p.id DESC`
     );
     await client.query('COMMIT');
+
+    // Candidatas a flyer (migrations/025). Se consulta fuera de la transacción
+    // para que un entorno sin la migración no aborte el reporte entero.
+    let flyerCandidates = [];
+    try {
+      const candidates = await client.query(
+        `SELECT c.id, c.festival_id, f.name AS festival_name, c.image_url, c.source_url,
+                c.score, c.reasons, c.first_seen_at
+           FROM public.festival_flyer_candidates c
+           JOIN public.festivals f ON f.id = c.festival_id
+          WHERE c.status = 'suggested'
+          ORDER BY f.name ASC, c.score DESC, c.id ASC
+          LIMIT 50`
+      );
+      flyerCandidates = candidates.rows.map(mapFlyerCandidate);
+    } catch (error) {
+      if (error.code !== '42P01') throw error;
+    }
+
     return {
       pending: pending.rows.map(mapPending),
       approved: approved.rows.map(mapApproved),
+      flyerCandidates,
     };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
@@ -161,6 +194,8 @@ function writeGithubOutput(result) {
       + `created=${result.counts.created}\n`
       + `pending=${result.counts.pending}\n`
       + `fact_changes=${result.counts.factsChanges}\n`
+      + `flyer_candidates=${result.counts.flyerCandidates ?? 0}\n`
+      + `new_flyer_candidates=${result.counts.newFlyerCandidates ?? 0}\n`
       + `today=${result.today}\n`
     );
   } catch (error) {
@@ -198,6 +233,7 @@ async function main(argv = process.argv.slice(2)) {
       facts,
       pending: proposalState.pending,
       approved: proposalState.approved,
+      flyerCandidates: proposalState.flyerCandidates || [],
       extractionFailed: options.extractFailed,
       factsFailed: options.factsFailed,
       generatedAt: new Date().toISOString(),
@@ -234,5 +270,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  loadProposalState, main, mapApproved, mapPending, parseArgs, readJsonFile,
+  loadProposalState, main, mapApproved, mapFlyerCandidate, mapPending, parseArgs, readJsonFile,
 };

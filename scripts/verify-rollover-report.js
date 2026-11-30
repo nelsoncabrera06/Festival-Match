@@ -152,6 +152,12 @@ function updatesDeRollover() {
   check(aplicado.counts.rotados === 2 && /Rotados \(2\)/.test(aplicado.markdown),
     'apply: el reporte dice "Rotados (2)"');
   check(/pasa a 2027/.test(aplicado.markdown), 'apply: usa afirmativo ("pasa a")');
+  check(upd.every((q) => q.sql.includes('flyer = NULL')),
+    'apply: el rollover limpia el flyer de la edición que terminó');
+  check(queries.some((q) => q.sql.includes('SET flyer = NULL') && q.sql.includes('COALESCE')),
+    'apply: limpia flyers vencidos incluso en hiatus');
+  check(queries.some((q) => q.sql.startsWith('DELETE FROM festival_flyer_candidates')),
+    'apply: borra las candidatas a flyer de las ediciones que terminaron');
 
   // 3. Segundo apply: ya no hay vencidos, no rota nada (idempotencia del WHERE).
   reiniciar({ vencidos: [], catalogo: [futuro, hiatus] });

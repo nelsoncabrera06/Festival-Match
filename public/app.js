@@ -40,6 +40,7 @@ let adminFestivalsData = []; // Cache de festivales para admin
 let adminUsersData = []; // Cache de usuarios para admin
 let adminProposalsData = []; // Cache de propuestas de lineup para admin
 let adminFactsData = []; // Cache de propuestas de datos para admin
+let adminFlyerCandidatesData = []; // Cache de candidatas a flyer para admin
 let userToDelete = null; // Usuario pendiente de eliminar
 
 // Mapeo de códigos de país a nombres con banderas
@@ -287,6 +288,9 @@ function cacheElements() {
   elements.adminFestivalsSection = document.getElementById('admin-festivals-section');
   elements.adminFestivalsTbody = document.getElementById('admin-festivals-tbody');
   elements.adminFestivalsCount = document.getElementById('admin-festivals-count');
+  elements.adminFlyersSection = document.getElementById('admin-flyers-section');
+  elements.adminFlyers = document.getElementById('admin-flyers');
+  elements.adminFlyersPendingBadge = document.getElementById('admin-flyers-pending-badge');
   elements.adminUsersSection = document.getElementById('admin-users-section');
   elements.adminUsersTbody = document.getElementById('admin-users-tbody');
   elements.adminUsersCount = document.getElementById('admin-users-count');
@@ -308,6 +312,8 @@ function cacheElements() {
   elements.editFestivalLineupSourcePreview = document.getElementById('edit-festival-lineup-source-preview');
   elements.editFestivalStatus = document.getElementById('edit-festival-status');
   elements.editFestivalInstagram = document.getElementById('edit-festival-instagram');
+  elements.editFestivalFlyer = document.getElementById('edit-festival-flyer');
+  elements.editFestivalFlyerPreview = document.getElementById('edit-festival-flyer-preview');
   elements.editFestivalTickets = document.getElementById('edit-festival-tickets');
 
   // Lineup Rollover Modal (Admin)
@@ -545,11 +551,15 @@ function setupEventListeners() {
   });
   elements.adminFacts?.addEventListener('click', handleAdminFactClick);
 
+  // Admin - candidatas a flyer
+  elements.adminFlyers?.addEventListener('click', handleFlyerCandidateAction);
+
   // Edit Festival Modal
   elements.editFestivalModalClose?.addEventListener('click', closeEditFestivalModal);
   elements.editFestivalCancel?.addEventListener('click', closeEditFestivalModal);
   elements.editFestivalForm?.addEventListener('submit', saveEditFestival);
   elements.editFestivalLineupSource?.addEventListener('input', updateLineupSourcePreview);
+  elements.editFestivalFlyer?.addEventListener('input', updateFlyerPreview);
   elements.editFestivalModal?.querySelector('.modal-backdrop')?.addEventListener('click', closeEditFestivalModal);
 
   // Lineup Rollover Modal (Admin)
@@ -875,6 +885,160 @@ async function loadProposalPendingCount() {
   } catch (err) {
     // El badge es informativo: si falla, el panel funciona igual sin el número.
     console.error('Error loading lineup proposal counts:', err);
+  }
+}
+
+// Badge del tab "Flyers": candidatas pendientes de confirmar.
+function updateFlyerPendingBadge(counts) {
+  const badge = elements.adminFlyersPendingBadge;
+  if (!badge) return;
+
+  const pending = Number(counts && counts.suggested);
+  if (!Number.isFinite(pending) || pending <= 0) {
+    badge.textContent = '0';
+    badge.hidden = true;
+    return;
+  }
+
+  badge.textContent = String(pending);
+  badge.hidden = false;
+}
+
+async function loadFlyerPendingCount() {
+  if (!isUserAdmin || !elements.adminFlyersPendingBadge) return;
+
+  try {
+    const response = await fetch('/api/admin/flyer-candidates?counts=1', {
+      credentials: 'include'
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Error al contar flyers');
+    updateFlyerPendingBadge(data.counts);
+  } catch (err) {
+    // El badge es informativo: si falla, el panel sigue funcionando.
+    console.error('Error loading flyer candidate counts:', err);
+  }
+}
+
+async function loadAdminFlyerCandidates() {
+  if (!isUserAdmin || !elements.adminFlyers) return;
+
+  elements.adminFlyers.innerHTML = `
+    <div class="admin-loading">
+      <div class="mini-loader"></div>
+      <span>Cargando flyers sugeridos...</span>
+    </div>
+  `;
+
+  try {
+    const response = await fetch('/api/admin/flyer-candidates?status=suggested', {
+      credentials: 'include'
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Error al cargar flyers');
+
+    adminFlyerCandidatesData = Array.isArray(data.candidates) ? data.candidates : [];
+    updateFlyerPendingBadge(data.counts);
+    renderAdminFlyerCandidates(adminFlyerCandidatesData);
+  } catch (err) {
+    console.error('Error loading flyer candidates:', err);
+    elements.adminFlyers.innerHTML = `
+      <div class="admin-error">${escapeHtml(err.message || 'Error al cargar flyers')}</div>
+    `;
+  }
+}
+
+function renderAdminFlyerCandidates(candidates) {
+  if (!elements.adminFlyers) return;
+
+  if (!candidates.length) {
+    elements.adminFlyers.innerHTML = '<div class="admin-empty">No hay flyers sugeridos.</div>';
+    return;
+  }
+
+  // Agrupadas por festival: el admin elige una imagen por festival.
+  const groups = new Map();
+  for (const candidate of candidates) {
+    if (!groups.has(candidate.festivalId)) {
+      groups.set(candidate.festivalId, {
+        name: candidate.festivalName || candidate.festivalId,
+        currentFlyer: candidate.festivalFlyer,
+        items: []
+      });
+    }
+    groups.get(candidate.festivalId).items.push(candidate);
+  }
+
+  const html = Array.from(groups.values()).map(group => `
+    <section class="flyer-group">
+      <div class="flyer-group-header">
+        <h4>${escapeHtml(group.name)}</h4>
+        ${group.currentFlyer
+          ? `<a class="flyer-current" href="${escapeHtml(group.currentFlyer)}" target="_blank" rel="noopener noreferrer">Flyer actual</a>`
+          : '<span class="flyer-current flyer-current-empty">Sin flyer</span>'}
+      </div>
+      <div class="flyer-candidates-grid">
+        ${group.items.map(item => `
+          <article class="flyer-candidate-card" data-flyer-id="${item.id}">
+            <a class="flyer-candidate-preview" href="${escapeHtml(item.imageUrl)}" target="_blank" rel="noopener noreferrer">
+              <img src="${escapeHtml(item.imageUrl)}" alt="Candidata a flyer de ${escapeHtml(group.name)}" loading="lazy">
+            </a>
+            <div class="flyer-candidate-meta">
+              <span class="flyer-score">Score ${Math.round(Number(item.score) || 0)}</span>
+              ${Array.isArray(item.reasons) && item.reasons.length
+                ? `<ul class="flyer-reasons">${item.reasons.map(reason => `<li>${escapeHtml(reason)}</li>`).join('')}</ul>`
+                : ''}
+              ${item.sourceUrl
+                ? `<a class="flyer-source" href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noopener noreferrer">Ver fuente</a>`
+                : ''}
+            </div>
+            <div class="flyer-candidate-actions">
+              <button type="button" class="btn-reject" data-flyer-action="dismiss">Descartar</button>
+              <button type="button" class="btn-approve" data-flyer-action="confirm">Usar este flyer</button>
+            </div>
+          </article>
+        `).join('')}
+      </div>
+    </section>
+  `).join('');
+
+  elements.adminFlyers.innerHTML = html;
+}
+
+async function handleFlyerCandidateAction(event) {
+  const button = event.target.closest('[data-flyer-action]');
+  if (!button) return;
+  const card = button.closest('[data-flyer-id]');
+  if (!card) return;
+
+  const id = Number(card.dataset.flyerId);
+  if (!Number.isInteger(id) || id <= 0) return;
+
+  const action = button.dataset.flyerAction;
+  if (action === 'confirm' && !confirm('¿Publicar este flyer en la ficha del festival?')) return;
+
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.textContent = action === 'confirm' ? 'Publicando...' : 'Descartando...';
+
+  try {
+    const response = await fetch(`/api/admin/flyer-candidates/${id}/${action}`, {
+      method: 'POST',
+      credentials: 'include'
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Error al actualizar el flyer');
+
+    await loadAdminFlyerCandidates();
+    loadFlyerPendingCount();
+    if (action === 'confirm') {
+      // Refrescar el cache de festivales para que el modal muestre el flyer nuevo.
+      await loadAdminFestivals();
+    }
+  } catch (err) {
+    alert(err.message || 'Error al actualizar el flyer');
+    button.disabled = false;
+    button.textContent = originalText;
   }
 }
 
@@ -1361,6 +1525,9 @@ function switchAdminTab(tab) {
   if (elements.adminFestivalsSection) {
     elements.adminFestivalsSection.style.display = tab === 'festivals' ? 'block' : 'none';
   }
+  if (elements.adminFlyersSection) {
+    elements.adminFlyersSection.style.display = tab === 'flyers' ? 'block' : 'none';
+  }
   if (elements.adminUsersSection) {
     elements.adminUsersSection.style.display = tab === 'users' ? 'block' : 'none';
   }
@@ -1368,6 +1535,9 @@ function switchAdminTab(tab) {
   // Cargar datos si es necesario
   if (tab === 'festivals' && adminFestivalsData.length === 0) {
     loadAdminFestivals();
+  }
+  if (tab === 'flyers') {
+    loadAdminFlyerCandidates();
   }
   if (tab === 'proposals') {
     loadAdminProposals();
@@ -1454,6 +1624,7 @@ function renderAdminFestivalsTable() {
         <td>${escapeHtml(f.dates || 'TBA')}</td>
         <td><span class="lineup-status-badge ${f.lineupStatus}">${statusLabel}</span></td>
         <td class="actions-cell">
+          ${f.flyer ? `<button class="btn-extract-flyer" onclick="extractLineupFromFlyer('${f.id}')">Extraer flyer</button>` : ''}
           <button class="btn-edit-festival" onclick="openEditFestivalModal('${f.id}')">Editar</button>
           <button class="btn-delete-festival" onclick="deleteFestival('${f.id}')">Eliminar</button>
         </td>
@@ -1482,6 +1653,8 @@ function openEditFestivalModal(festivalId) {
   updateLineupSourcePreview();
   elements.editFestivalStatus.value = festival.lineupStatus || 'unannounced';
   elements.editFestivalInstagram.value = festival.instagram || '';
+  elements.editFestivalFlyer.value = festival.flyer || '';
+  updateFlyerPreview();
   elements.editFestivalTickets.value = festival.tickets?.status || '';
 
   // Mostrar modal
@@ -1509,6 +1682,22 @@ function updateLineupSourcePreview() {
   }
 }
 
+function updateFlyerPreview() {
+  const img = elements.editFestivalFlyerPreview;
+  const value = elements.editFestivalFlyer?.value.trim();
+  if (!img) return;
+
+  try {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Protocolo no permitido');
+    img.src = url.toString();
+    img.style.display = 'block';
+  } catch {
+    img.removeAttribute('src');
+    img.style.display = 'none';
+  }
+}
+
 async function saveEditFestival(e) {
   e.preventDefault();
 
@@ -1530,6 +1719,7 @@ async function saveEditFestival(e) {
     lineupSourceUrl: elements.editFestivalLineupSource.value.trim() || null,
     lineupStatus: elements.editFestivalStatus.value,
     instagram: elements.editFestivalInstagram.value.trim() || null,
+    flyer: elements.editFestivalFlyer.value.trim() || null,
     // '' = "sin datos" en el select: se manda null para borrar el estado.
     ticketsStatus: elements.editFestivalTickets.value || null
   };
@@ -1589,6 +1779,52 @@ async function deleteFestival(festivalId) {
   } catch (err) {
     console.error('Error deleting festival:', err);
     alert('Error al eliminar el festival');
+  }
+}
+
+// Extrae el lineup desde el flyer confirmado (visión). Crea una propuesta
+// `pending`; no publica nada. El admin la revisa en "Propuestas de lineup".
+async function extractLineupFromFlyer(festivalId) {
+  const festival = adminFestivalsData.find(f => f.id === festivalId);
+  if (!festival) return;
+  if (!festival.flyer) {
+    alert('Este festival no tiene un flyer confirmado.');
+    return;
+  }
+
+  if (!confirm(`¿Extraer el lineup de "${festival.name}" desde su flyer?\n\nSe crea una propuesta para revisar. No se publica nada hasta que la apruebes.`)) {
+    return;
+  }
+
+  const button = document.querySelector(`button.btn-extract-flyer[onclick*="'${festivalId}'"]`);
+  const originalText = button ? button.textContent : '';
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Extrayendo...';
+  }
+
+  try {
+    const response = await fetch(`/api/admin/festivals/${festivalId}/extract-flyer-lineup`, {
+      method: 'POST',
+      credentials: 'include'
+    });
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || 'Error al extraer el lineup del flyer');
+    }
+
+    loadProposalPendingCount();
+    const summary = `Propuesta creada: ${data.artistsCount} artistas (${data.lineupStatus}, confianza ${data.confidence ?? '—'}).`;
+    if (confirm(`${summary}\n\n¿Ir a "Propuestas de lineup" para revisarla?`)) {
+      switchAdminTab('proposals');
+    }
+  } catch (err) {
+    alert(err.message || 'Error al extraer el lineup del flyer');
+    if (button) {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
   }
 }
 
@@ -3152,6 +3388,7 @@ function switchTab(tabName) {
     // se piden al entrar al panel, no solo al abrir cada tab.
     loadAdminTabCounts();
     loadProposalPendingCount();
+    loadFlyerPendingCount();
   }
 }
 
@@ -4510,6 +4747,16 @@ async function showFestivalDetail(festivalId) {
         ${ticketsBlock}
       </div>
     </div>
+
+    ${festival.flyer ? `
+      <div class="festival-footer-flyer">
+        <h4>${t('festival.flyer')}</h4>
+        <a href="${escapeHtml(festival.flyer)}" target="_blank" rel="noopener noreferrer">
+          <img class="festival-full-flyer" src="${escapeHtml(festival.flyer)}"
+            alt="${escapeHtml(festival.name)} — ${t('festival.flyer')}" loading="lazy"
+            onerror="this.closest('.festival-footer-flyer').style.display='none'">
+        </a>
+      </div>` : ''}
   `;
 
   showSection('festival-detail');

@@ -72,6 +72,7 @@ function getLocalIP() {
 const db = require('./db');
 const auth = require('./auth');
 const { buildRolloverReport } = require('./rolloverReport');
+const { extractFromFlyer } = require('./lineupExtractor');
 const bcrypt = require('bcryptjs');
 const SALT_ROUNDS = 10;
 
@@ -689,6 +690,25 @@ function registerServer(app) {
       }
     }
 
+    // Flyer confirmado: URL HTTP/HTTPS sin credenciales. Vacío = borra el cartel
+    // y la ficha deja de mostrarlo (mismo criterio que Instagram).
+    if (Object.prototype.hasOwnProperty.call(updates, 'flyer')) {
+      const value = typeof updates.flyer === 'string' ? updates.flyer.trim() : '';
+      if (!value) {
+        updates.flyer = null;
+      } else {
+        try {
+          const parsed = new URL(value);
+          if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+            return res.status(400).json({ error: 'El flyer debe ser una URL HTTP/HTTPS válida' });
+          }
+          updates.flyer = parsed.toString();
+        } catch {
+          return res.status(400).json({ error: 'El flyer debe ser una URL HTTP/HTTPS válida' });
+        }
+      }
+    }
+
     try {
       // El whitelist de campos vive en db.updateFestival (UPDATABLE_FESTIVAL_FIELDS),
       // junto con la query: asi no puede quedar desincronizado con las columnas.
@@ -725,6 +745,124 @@ function registerServer(app) {
     } catch (err) {
       console.error('Error eliminando festival:', err.message);
       res.status(500).json({ error: 'Error al eliminar festival' });
+    }
+  });
+
+  // ==========================================
+  // ADMIN - Candidatas a flyer (radar)
+  // ==========================================
+  //
+  // El barrido detecta imágenes que podrían ser el cartel de la edición. El
+  // admin confirma una y recién ahí se escribe festivals.flyer.
+
+  app.get('/api/admin/flyer-candidates', auth.requireAuth, requireAdmin, async (req, res) => {
+    try {
+      if (req.query.counts === '1') {
+        const counts = await db.getFlyerCandidateCounts();
+        return res.json({ counts });
+      }
+
+      const status = typeof req.query.status === 'string' ? req.query.status : 'suggested';
+      if (status && !['suggested', 'confirmed', 'dismissed'].includes(status)) {
+        return res.status(400).json({ error: 'status inválido' });
+      }
+
+      const [candidates, counts] = await Promise.all([
+        db.getFlyerCandidates(status || null),
+        db.getFlyerCandidateCounts(),
+      ]);
+      res.json({ candidates, counts });
+    } catch (err) {
+      console.error('Error leyendo candidatas a flyer:', err.message);
+      res.status(500).json({ error: 'Error al leer candidatas a flyer' });
+    }
+  });
+
+  app.post('/api/admin/flyer-candidates/:id/confirm', auth.requireAuth, requireAdmin, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'id inválido' });
+    }
+    try {
+      const result = await db.confirmFlyerCandidate(id);
+      res.json({ success: true, ...result });
+    } catch (err) {
+      const status = err.statusCode || 500;
+      if (status >= 500) console.error('Error confirmando candidata a flyer:', err.message);
+      res.status(status).json({ error: err.message || 'Error al confirmar la candidata' });
+    }
+  });
+
+  app.post('/api/admin/flyer-candidates/:id/dismiss', auth.requireAuth, requireAdmin, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'id inválido' });
+    }
+    try {
+      const result = await db.dismissFlyerCandidate(id);
+      if (!result) {
+        return res.status(404).json({ error: 'Candidata no encontrada o ya revisada' });
+      }
+      res.json({ success: true, candidate: result });
+    } catch (err) {
+      console.error('Error descartando candidata a flyer:', err.message);
+      res.status(500).json({ error: 'Error al descartar la candidata' });
+    }
+  });
+
+  // Extraer el lineup desde el flyer confirmado (visión).
+  //
+  // Requiere que el festival ya tenga `flyer` (confirmado desde el tab Flyers).
+  // El modelo devuelve la misma estructura que el extractor de texto y el
+  // resultado se guarda como una propuesta `pending` normal: NO publica nada.
+  // El admin la revisa en "Propuestas de lineup".
+  app.post('/api/admin/festivals/:id/extract-flyer-lineup', auth.requireAuth, requireAdmin, async (req, res) => {
+    const festivalId = req.params.id;
+    try {
+      const festival = await db.getFestivalById(festivalId);
+      if (!festival) {
+        return res.status(404).json({ error: 'Festival no encontrado' });
+      }
+      if (!festival.flyer) {
+        return res.status(400).json({ error: 'El festival no tiene un flyer confirmado.' });
+      }
+
+      const result = await extractFromFlyer({
+        festival,
+        imageUrl: festival.flyer,
+        apiKey: process.env.OPENROUTER_API_KEY,
+      });
+
+      if (!result.ok) {
+        return res.status(422).json({
+          error: result.errors.join(' ') || 'No se pudo extraer el lineup del flyer.',
+          errors: result.errors,
+          warnings: result.warnings,
+        });
+      }
+
+      const saved = await db.createLineupProposal(result.record);
+      if (!saved) {
+        const existing = await db.getLineupProposalByHash(result.record.festivalId, result.record.seenHash);
+        return res.status(409).json({
+          error: `Ya hay una propuesta revisada para este flyer${existing ? ` (${existing.review_status})` : ''}. Si querés volver a extraer, cambiá el flyer por otra imagen.`,
+          proposalId: existing ? existing.id : null,
+        });
+      }
+
+      res.json({
+        success: true,
+        proposal: saved,
+        proposalId: saved.id,
+        artistsCount: saved.artists_count,
+        lineupStatus: saved.lineup_status,
+        confidence: saved.confidence === null ? null : Number(saved.confidence),
+        usage: result.usage,
+        warnings: result.warnings,
+      });
+    } catch (err) {
+      console.error('Error extrayendo lineup del flyer:', err.message);
+      res.status(500).json({ error: err.message || 'Error al extraer el lineup del flyer' });
     }
   });
 

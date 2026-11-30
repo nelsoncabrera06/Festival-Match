@@ -55,6 +55,20 @@ const MESES = {
   october: 9,
   november: 10,
   december: 11,
+  // Abreviaturas de 3 letras. Pukkelpop publica "19-20-21-22 AUG 2027" y otras
+  // webs mezclan el mes completo con la forma corta; sin esto la fecha quedaba
+  // "sin interpretar" aunque fuera evidente. "may" (mayo) ya existe arriba.
+  jan: 0,
+  feb: 1,
+  mar: 2,
+  apr: 3,
+  jun: 5,
+  jul: 6,
+  aug: 7,
+  sep: 8,
+  oct: 9,
+  nov: 10,
+  dec: 11,
   januar: 0,
   februar: 1,
   // "märz" -> "marz" despues de normalizar().
@@ -231,6 +245,33 @@ function parseNumerico(texto) {
   return construir(primera.anio, primera.mes, primera.dia, ultima.anio, ultima.mes, ultima.dia);
 }
 
+// "19-20-21-22 AUG 2027": tres o mas dias consecutivos del mismo mes listados
+// con guiones, equivalentes a 19-22. Pukkelpop lo publica asi. Va antes que
+// `mismoMes` porque esa regex solo entiende dos dias y, al ver la cadena, tomaba
+// unicamente el ultimo par ("21-22") y devolvia un rango equivocado.
+const RE_LISTA_DIAS = new RegExp(
+  `(?:^|[^\\d])((?:\\d{1,2}\\s*${GUION}\\s*){2,}\\d{1,2})\\s+([a-z]+)\\s+(\\d{4})`
+);
+
+function parseListaDias(texto) {
+  const match = texto.match(RE_LISTA_DIAS);
+  if (!match) return null;
+
+  const mes = MESES[match[2]];
+  const anio = Number(match[3]);
+  // Si reconoci la forma (3+ dias) pero no el mes, mejor "sin fecha" que dejar
+  // que `mismoMes` lea solo el ultimo par y devuelva un rango distinto.
+  if (mes === undefined) return sinFecha();
+
+  const dias = match[1]
+    .split(new RegExp(GUION))
+    .map((dia) => Number(dia.trim()))
+    .filter((dia) => Number.isInteger(dia));
+  if (dias.length < 3) return null;
+
+  return construir(anio, mes, Math.min(...dias), anio, mes, Math.max(...dias));
+}
+
 function parseDateRange(dates) {
   if (typeof dates !== 'string') return sinFecha();
 
@@ -244,6 +285,11 @@ function parseDateRange(dates) {
   // Devuelve null cuando el texto no es numerico, para seguir con el resto.
   const numerico = parseNumerico(texto);
   if (numerico) return numerico;
+
+  // Lista de 3+ dias del mismo mes: "19-20-21-22 AUG 2027". Va antes que el
+  // rango simple por el motivo explicado en parseListaDias.
+  const listaDias = parseListaDias(texto);
+  if (listaDias) return listaDias;
 
   // Rango entre meses: "26 Junio - 3 Julio 2027". Va antes que el rango simple
   // porque la regex de rango simple no exige mes entre los dos numeros y

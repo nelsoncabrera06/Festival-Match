@@ -48,6 +48,7 @@ function announcementLabel(announcedAt, firstSeenAt) {
 
 function buildRadarReport({
   scan = null, extraction = null, facts = null, pending = [], approved = [],
+  flyerCandidates = [],
   extractionFailed = false, factsFailed = false, generatedAt = new Date().toISOString(),
 } = {}) {
   const scanSummary = (scan && scan.summary) || {};
@@ -85,8 +86,16 @@ function buildRadarReport({
     : `$${Number(costUsd).toFixed(6)} USD`;
   const extractionCrashed = Boolean(extractionFailed) && failedProposals.length === 0;
   const factChangesCount = factsSummary.changes ?? factChanges.length;
+  // Candidatas a flyer: cuentan como novedad solo las descubiertas en los últimos
+  // 7 días. Las viejas siguen en la sección, pero no reabren el issue cada lunes.
+  const referenceTime = new Date(generatedAt).getTime();
+  const newFlyerCandidates = flyerCandidates.filter((row) => {
+    const seen = row.firstSeenAt ? new Date(row.firstSeenAt).getTime() : NaN;
+    return Number.isFinite(seen) && Number.isFinite(referenceTime)
+      && referenceTime - seen <= 7 * 24 * 60 * 60 * 1000;
+  });
   const hasNews = created > 0 || failed > 0 || extractionCrashed
-    || factChangesCount > 0 || factsCrashed;
+    || factChangesCount > 0 || factsCrashed || newFlyerCandidates.length > 0;
   const quietWeek = !hasNews && sourceErrors.length === 0;
 
   // El workflow está en modo prueba: abre un issue todas las semanas para ver
@@ -97,7 +106,9 @@ function buildRadarReport({
     ? `Radar de lineups — ${created} propuesta${created === 1 ? '' : 's'} nueva${created === 1 ? '' : 's'}${factChangesCount ? ` y ${factChangesCount} dato${factChangesCount === 1 ? '' : 's'} para revisar` : ''} (${formatDate(generatedAt)})`
     : factChangesCount > 0
       ? `Radar de lineups — ${factChangesCount} dato${factChangesCount === 1 ? '' : 's'} de festival para revisar (${formatDate(generatedAt)})`
-      : failed > 0
+      : newFlyerCandidates.length > 0
+        ? `Radar de lineups — ${newFlyerCandidates.length} flyer${newFlyerCandidates.length === 1 ? '' : 's'} para confirmar (${formatDate(generatedAt)})`
+        : failed > 0
         ? `Radar de lineups — ${failed} fallo${failed === 1 ? '' : 's'} de extracción (${formatDate(generatedAt)})`
         : extractionCrashed
           ? `Radar de lineups — revisar corrida del extractor (${formatDate(generatedAt)})`
@@ -127,6 +138,7 @@ function buildRadarReport({
     `- **Festivales en hiatus revisados:** ${factsSummary.analyzed ?? factResults.length}`,
     `- **Datos de festival con cambios sugeridos:** ${factChangesCount}`,
     `- **Costo del chequeo de datos:** ${factsCostLabel}`,
+    `- **Flyers sugeridos pendientes:** ${flyerCandidates.length}`,
     '',
   ];
 
@@ -247,6 +259,25 @@ function buildRadarReport({
     }
   }
 
+  lines.push('### Flyers sugeridos', '');
+  if (!flyerCandidates.length) {
+    lines.push('No hay flyers sugeridos pendientes.', '');
+  } else {
+    lines.push('El radar encontró estas imágenes en las fuentes. Revisá y confirmá la correcta en el panel admin.', '');
+    for (const row of flyerCandidates) {
+      const reasons = Array.isArray(row.reasons) && row.reasons.length
+        ? ` · ${row.reasons.join('; ')}`
+        : '';
+      lines.push(`- **${row.festivalName || row.festivalId}** — score ${Math.round(Number(row.score) || 0)}${reasons} · ${sourceLink(row.sourceUrl)}`);
+      if (row.imageUrl) {
+        const safeUrl = String(row.imageUrl).replace(/"/g, '%22');
+        lines.push(`  - <img src="${safeUrl}" alt="posible flyer" width="240">`);
+      }
+      lines.push('  - Confirmar o descartar en el panel admin: Admin → Flyers.');
+    }
+    lines.push('');
+  }
+
   if (sourceErrors.length) {
     lines.push('## Fuentes con error', '');
     for (const row of sourceErrors.slice(0, 20)) {
@@ -288,6 +319,8 @@ function buildRadarReport({
       factsCrashed,
       pending: pendingCount,
       approved: approved.length,
+      flyerCandidates: flyerCandidates.length,
+      newFlyerCandidates: newFlyerCandidates.length,
     },
   };
 }

@@ -121,6 +121,54 @@ assert.match(withNew.markdown, /Costo estimado de la corrida:\*\* \$0\.000207 US
 assert.ok(!withNew.markdown.includes('Detectado por primera vez: 05 nov 2026'),
   'con announced_at no se muestra first_seen como si fuera el anuncio');
 
+// ---------- flyers sugeridos: preview + confirmación humana ----------
+const withFlyer = buildRadarReport({
+  scan: emptyScan(),
+  extraction: emptyExtraction(),
+  pending: [],
+  approved: [],
+  flyerCandidates: [{
+    id: 9,
+    festivalId: 'nos-alive',
+    festivalName: 'NOS Alive',
+    imageUrl: 'https://nosalive.com/wp-content/uploads/2026/11/NA27_Cartaz_Geral_EN-1-scaled.jpg',
+    sourceUrl: 'https://nosalive.com/en/nosalive-lineup/',
+    score: 75,
+    reasons: ['nombre contiene "cartaz"', 'año 2027 en el nombre'],
+    firstSeenAt: '2026-11-08T10:00:00.000Z',
+  }],
+  generatedAt: GENERATED,
+});
+assert.strictEqual(withFlyer.hasNews, true, 'una candidata nueva abre el issue');
+assert.match(withFlyer.title, /1 flyer para confirmar/);
+assert.match(withFlyer.markdown, /### Flyers sugeridos/);
+assert.match(withFlyer.markdown, /\*\*NOS Alive\*\* — score 75/);
+assert.match(withFlyer.markdown, /nombre contiene "cartaz"/);
+assert.match(withFlyer.markdown, /<img src="https:\/\/nosalive\.com\/wp-content\/uploads\/2026\/11\/NA27_Cartaz_Geral_EN-1-scaled\.jpg"/);
+assert.match(withFlyer.markdown, /Admin → Flyers/);
+
+// Una candidata vieja (>7 días) sigue en la sección pero no reabre el issue.
+const oldFlyer = buildRadarReport({
+  scan: emptyScan(),
+  extraction: emptyExtraction(),
+  pending: [],
+  approved: [],
+  flyerCandidates: [{
+    id: 10,
+    festivalId: 'amf',
+    festivalName: 'AMF',
+    imageUrl: 'https://amf-festival.com/cartel.jpg',
+    sourceUrl: 'https://amf-festival.com/',
+    score: 40,
+    reasons: ['nombre contiene "cartel"'],
+    firstSeenAt: '2026-10-01T10:00:00.000Z',
+  }],
+  generatedAt: GENERATED,
+});
+assert.strictEqual(oldFlyer.hasNews, false, 'una candidata vieja no cuenta como novedad');
+assert.match(oldFlyer.markdown, /### Flyers sugeridos/);
+assert.match(oldFlyer.markdown, /AMF\*\* — score 40/);
+
 // ---------- pendiente sin fecha de anuncio: usa first_seen_at ----------
 const pendingOnly = buildRadarReport({
   scan: emptyScan(),

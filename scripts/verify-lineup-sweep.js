@@ -5,8 +5,9 @@ const assert = require('assert');
 const crypto = require('crypto');
 const { fetchSource, isPublicAddress, resolvePublic, validateUrl } = require('../server/lineupSourceFetcher');
 const {
-  RELEVANT_HASH_VERSION, analyzeHtml, analyzeRelevantContent, extractTitle, findLineupHits,
-  htmlToRelevantText, htmlToVisibleText, normalizeForMatch, refineTriageWithLineup,
+  RELEVANT_HASH_VERSION, analyzeHtml, analyzeRelevantContent, extractImageCandidates,
+  extractTitle, findLineupHits, htmlToRelevantText, htmlToVisibleText, normalizeForMatch,
+  refineTriageWithLineup,
 } = require('../server/lineupHtml');
 const { formatDate, formatDateTime, parseArgs, renderMarkdown } = require('./lineup-sweep');
 
@@ -86,6 +87,46 @@ async function main() {
   // Sin lineup en el catálogo se respeta el triage léxico.
   assert.strictEqual(refineTriageWithLineup(keywordOnly, findLineupHits('x', [])).triage, keywordOnly.triage);
   assert.strictEqual(extractTitle('<html><head><title> FEP &amp; Más </title></head></html>'), 'FEP & Más');
+
+  // Candidatas a flyer: el caso real de NOS Alive. "cartaz" no dice "lineup",
+  // el cartel 2027 vive en uploads/2026/11 y la página también tiene ediciones
+  // viejas y logos que NO deben sugerirse.
+  const flyerHtml = `<html><body>
+    <header><img src="/wp-content/uploads/2026/07/NA27_Logo_Branco.png" alt="logo-light"></header>
+    <section>
+      <img src="https://nosalive.com/wp-content/uploads/2026/11/NA27_Cartaz_Geral_EN-1-scaled.jpg" alt="">
+      <img src="https://nosalive.com/wp-content/uploads/2026/11/NA27_LineUp_LandingPage_Desktop_Diario_EN-1-scaled.png" alt="">
+      <img src="https://nosalive.com/wp-content/uploads/2024/07/NA24_Cartaz_EN-2-scaled-600x600.jpg" alt="lineup nos alive 2024 lisboa portugal">
+      <img src="https://nosalive.com/wp-content/uploads/2023/07/NA23_NOS_mupi_EN_FINAL_-1-scaled-600x600.jpg" alt="NOS Alive 2023">
+    </section>
+    <footer><img src="https://nosalive.com/wp-content/uploads/2026/08/nos-alive-footer_premios-2026.png" alt=""></footer>
+  </body></html>`;
+  const flyerCandidates = extractImageCandidates(flyerHtml, {
+    pageUrl: 'https://nosalive.com/en/nosalive-lineup/', year: 2027,
+  });
+  const flyerUrls = flyerCandidates.map((candidate) => candidate.url).join('\n');
+  assert.match(flyerUrls, /NA27_Cartaz_Geral_EN/, 'encuentra el cartel general 2027');
+  assert.match(flyerUrls, /NA27_LineUp_LandingPage/, 'encuentra el lineup por dia 2027');
+  assert.doesNotMatch(flyerUrls, /NA24_|NA23_/, 'descarta carteles de ediciones viejas');
+  assert.doesNotMatch(flyerUrls, /Logo|premios/, 'descarta logos y premios');
+  assert.ok(flyerCandidates[0].score > 0 && flyerCandidates[0].reasons.length > 0, 'la sugerencia trae score y motivos');
+  // URL relativa se resuelve contra la página.
+  const relative = extractImageCandidates('<img src="/img/2027-poster.jpg" alt="">', {
+    pageUrl: 'https://example.com/festival/lineup', year: 2027,
+  });
+  assert.strictEqual(relative[0].url, 'https://example.com/img/2027-poster.jpg');
+  // Un background-image inline también cuenta.
+  const background = extractImageCandidates(
+    '<div style="background-image:url(https://example.com/2027-cartel.jpg)"></div>',
+    { pageUrl: 'https://example.com/', year: 2027 },
+  );
+  assert.strictEqual(background.length, 1);
+  assert.match(background[0].url, /2027-cartel\.jpg$/);
+  // Sin pistas de cartel no se inventan candidatas.
+  assert.deepStrictEqual(extractImageCandidates(
+    '<img src="https://example.com/hero.jpg"><img src="https://example.com/logo.png">',
+    { pageUrl: 'https://example.com/', year: 2027 },
+  ), []);
 
   // Contenido relevante: la navegación, cabecera, pie y formularios no deben
   // cambiar el hash. Solo cambia cuando cambia el contenido (por ejemplo, la grilla).

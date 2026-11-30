@@ -127,6 +127,19 @@ const CASOS_PROPUESTAS = [
   ['20-22 novembro 2026', '2026-11-20', '2026-11-22'],
   ['20-22 augustus 2026', '2026-08-20', '2026-08-22'],
   ['11-13 juin 2027', '2027-06-11', '2027-06-13'],
+  // Lista de 3+ dias del mismo mes con abreviatura (Pukkelpop):
+  // "19-20-21-22 AUG 2027" equivale a 19-22 agosto 2027.
+  ['19-20-21-22 AUG 2027', '2027-08-19', '2027-08-22'],
+  ['See you next year! 19-20-21-22 AUG 2027', '2027-08-19', '2027-08-22'],
+  ['20-21-22-23 AUG 2026', '2026-08-20', '2026-08-23'],
+  ['19–20–21–22 AUG 2027', '2027-08-19', '2027-08-22'],
+  ['3-4-5 May 2027', '2027-05-03', '2027-05-05'],
+  // La abreviatura tambien sirve en un rango simple de dos dias.
+  ['13-15 AUG 2027', '2027-08-13', '2027-08-15'],
+  // Forma de 3+ dias con mes desconocido: no inventar fechas.
+  ['19-20-21-22 AUGG 2027', null, null],
+  // Un dia invalido dentro de la lista sigue dando null.
+  ['30-31-32 Aug 2027', null, null],
 ];
 
 console.log('--- catalogo (' + CASOS_CATALOGO.length + ' cadenas) ---');

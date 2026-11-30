@@ -103,6 +103,195 @@ function hashRelevantText(text) {
   return crypto.createHash('sha256').update(normalizeRelevantText(text)).digest('hex');
 }
 
+// ---------------------------------------------------------------------------
+// Candidatas a flyer (cartel) de la edición.
+//
+// El caso real: NOS Alive publica "NA27_Cartaz_Geral_EN-1-scaled.jpg" y el
+// extractor de texto no la ve. "Cartaz" es "póster" en portugués, así que no
+// alcanza con buscar "lineup". Además el año de la edición NO está en la carpeta
+// de upload (el cartel 2027 vive en uploads/2026/11/), por eso se mira el nombre
+// del archivo y el alt, nunca la ruta completa.
+//
+// Devuelve las mejores candidatas con score y motivos. El admin confirma una;
+// esto solo sugiere. No se descarga ninguna imagen.
+// ---------------------------------------------------------------------------
+const FLYER_KEYWORDS = [
+  'cartaz', 'cartel', 'poster', 'flyer', 'lineup', 'line up', 'affiche',
+  'plakat', 'grilla', 'programme', 'programa',
+];
+const FLYER_SECONDARY_KEYWORDS = ['geral', 'diario', 'daily', 'official', 'oficial'];
+const FLYER_EXCLUDE_KEYWORDS = [
+  'logo', 'sponsor', 'partner', 'icon', 'favicon', 'sprite', 'blank',
+  'pixel', 'avatar', 'thumb',
+];
+const MAX_FLYER_CANDIDATES = 8;
+
+function attrMap(tag) {
+  const attrs = {};
+  const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
+  let match;
+  while ((match = re.exec(tag)) !== null) {
+    attrs[match[1].toLowerCase()] = match[2] ?? match[3] ?? match[4] ?? '';
+  }
+  return attrs;
+}
+
+function firstSrcsetUrl(value) {
+  const first = String(value || '').split(',')[0] || '';
+  return first.trim().split(/\s+/)[0] || '';
+}
+
+function basenameOf(url) {
+  try {
+    const parsed = new URL(url);
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    return decodeURIComponent(parts[parts.length - 1] || '');
+  } catch {
+    return String(url || '').split('/').pop() || '';
+  }
+}
+
+function hostOf(url) {
+  try { return new URL(url).host.toLowerCase(); } catch { return ''; }
+}
+
+function isHttpImageUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function collectImageTags(html) {
+  // Sacamos chrome que solo aporta logos/sponsors. Las ediciones viejas quedan,
+  // pero el scoring por año las descarta.
+  const withoutChrome = String(html)
+    .replace(/<(nav|header|footer|aside)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
+
+  const found = [];
+  const imgRe = /<img\b[^>]*>/gi;
+  let match;
+  while ((match = imgRe.exec(withoutChrome)) !== null) {
+    const attrs = attrMap(match[0]);
+    const src = attrs.src || attrs['data-src'] || attrs['data-lazy-src'] || firstSrcsetUrl(attrs.srcset);
+    if (!src) continue;
+    found.push({
+      src: src.trim(),
+      alt: attrs.alt || '',
+      width: Number(attrs.width) || null,
+      height: Number(attrs.height) || null,
+    });
+  }
+
+  // background-image inline (algunos builders no usan <img>).
+  const bgRe = /background(?:-image)?\s*:\s*url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi;
+  while ((match = bgRe.exec(withoutChrome)) !== null) {
+    found.push({ src: match[2].trim(), alt: '', width: null, height: null });
+  }
+
+  return found;
+}
+
+function scoreFlyerCandidate({ url, alt, width, height }, { pageUrl, year }) {
+  const basename = basenameOf(url);
+  const haystack = `${basename} ${alt}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const compact = haystack.replace(/[^a-z0-9]+/g, ' ');
+  const reasons = [];
+
+  if (FLYER_EXCLUDE_KEYWORDS.some((word) => compact.includes(word))) return null;
+
+  let score = 0;
+  const strong = FLYER_KEYWORDS.find((word) => compact.includes(word));
+  if (strong) {
+    score += 40;
+    reasons.push(`nombre contiene "${strong}"`);
+  }
+  for (const word of FLYER_SECONDARY_KEYWORDS) {
+    if (compact.includes(word)) {
+      score += 12;
+      reasons.push(`nombre contiene "${word}"`);
+    }
+  }
+  if (!strong && !reasons.length) return null;
+
+  if (year) {
+    const yearText = String(year);
+    const lastTwo = yearText.slice(-2);
+    if (new RegExp(`(?:^|[^0-9])${yearText}(?:[^0-9]|$)`).test(haystack)) {
+      score += 30;
+      reasons.push(`año ${yearText} en el nombre`);
+    } else if (new RegExp(`[a-z]{2,}${lastTwo}(?:[^0-9]|$)`).test(haystack)) {
+      score += 20;
+      reasons.push(`posible edición ${yearText} (${lastTwo})`);
+    } else {
+      // Un año 4 dígitos a ±1 del objetivo puede ser la fecha de upload
+      // (uploads/2026/11 para la edición 2027), no una edición vieja: no se
+      // penaliza. Más lejos sí es otra edición.
+      const otherYear = (haystack.match(/(?:^|[^0-9])(20[0-9]{2})(?:[^0-9]|$)/) || [])[1];
+      if (otherYear && otherYear !== yearText
+        && Math.abs(Number(otherYear) - Number(yearText)) > 1) {
+        score -= 60;
+        reasons.push(`parece otra edición (${otherYear})`);
+      }
+      // El código de edición ("NA24", "PKP26") es más específico: cualquier
+      // año distinto del objetivo es otra edición.
+      const otherEdition = (haystack.match(/(?:^|[^a-z0-9])[a-z]{2,}(\d{2})(?:[^0-9]|$)/) || [])[1];
+      if (otherEdition && otherEdition !== lastTwo) {
+        score -= 45;
+        reasons.push(`parece otra edición (${otherEdition})`);
+      }
+    }
+  }
+
+  if (/-\d{3,4}x\d{3,4}\./.test(basename)) {
+    score -= 25;
+    reasons.push('miniatura');
+  }
+
+  if (width && height && height > width) {
+    score += 10;
+    reasons.push('imagen vertical');
+  }
+  if ((width && width >= 800) || (height && height >= 1000)) {
+    score += 8;
+    reasons.push('imagen grande');
+  }
+  if (pageUrl) {
+    const sameHost = hostOf(url) === hostOf(pageUrl);
+    if (sameHost) score += 5;
+    else score -= 10;
+  }
+
+  return score > 0 ? { url, score, reasons } : null;
+}
+
+function extractImageCandidates(html, { pageUrl = '', year = null } = {}) {
+  const seen = new Set();
+  const candidates = [];
+
+  for (const image of collectImageTags(html)) {
+    let url;
+    try {
+      url = new URL(image.src, pageUrl || undefined).toString();
+    } catch {
+      continue;
+    }
+    if (!isHttpImageUrl(url)) continue;
+    const key = url.split('#')[0];
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const scored = scoreFlyerCandidate({ ...image, url: key }, { pageUrl, year });
+    if (scored) candidates.push(scored);
+  }
+
+  return candidates
+    .sort((a, b) => b.score - a.score || a.url.localeCompare(b.url))
+    .slice(0, MAX_FLYER_CANDIDATES);
+}
+
 function analyzeRelevantContent(html) {
   const text = htmlToRelevantText(html);
   return {
@@ -157,8 +346,9 @@ function analyzeVisibleText(visibleText, title = '') {
 
 module.exports = {
   MAX_EXCERPT_CHARS,
+  MAX_FLYER_CANDIDATES,
   RELEVANT_HASH_VERSION,
   analyzeHtml, analyzeRelevantContent, analyzeVisibleText, decodeHtmlEntities, extractTitle,
-  findLineupHits, hashRelevantText, htmlToRelevantText, htmlToVisibleText, normalizeForMatch,
-  normalizeRelevantText, refineTriageWithLineup,
+  extractImageCandidates, findLineupHits, hashRelevantText, htmlToRelevantText,
+  htmlToVisibleText, normalizeForMatch, normalizeRelevantText, refineTriageWithLineup,
 };

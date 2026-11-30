@@ -175,6 +175,15 @@ async function buildRolloverReport(options = {}) {
         errores.push({ id: f.id, name: f.name, error: err.message });
       }
     }
+
+    // Los flyers de ediciones terminadas se limpian aparte para cubrir también
+    // los festivales en hiatus, que el rollover normal saltea. Si falla, no se
+    // tumba el rollover: es limpieza, no parte del cambio de edición.
+    try {
+      await db.clearEndedFestivalFlyers(today);
+    } catch (err) {
+      console.warn(`No se pudieron limpiar los flyers vencidos: ${err.message}`);
+    }
   }
 
   // Las filas se leen DESPUES de rotar, para que el estado del catalogo sea el

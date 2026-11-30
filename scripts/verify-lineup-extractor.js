@@ -8,8 +8,9 @@ const assert = require('assert');
 
 const {
   DEFAULT_MODEL, EXTRACTION_SCHEMA_VERSION, LINEUP_STATUSES, MAX_ARTISTS,
-  OPENROUTER_URL, TICKET_STATUSES, buildPrompt, buildProposalRecord, cleanArtistName,
-  estimateCost, isValidIsoDate, parseCompletion, proposalJsonSchema, requestProposal,
+  OPENROUTER_URL, TICKET_STATUSES, buildFlyerPrompt, buildPrompt, buildProposalRecord,
+  cleanArtistName, estimateCost, extractFromFlyer, flyerSeenHash, isValidIsoDate,
+  normalizeFlyerDatesText, parseCompletion, proposalJsonSchema, requestProposal,
   targetYearOf, validateExtraction,
 } = require('../server/lineupExtractor');
 const {
@@ -471,7 +472,43 @@ async function main() {
   assert.match(emptyReport, /- \*\*Costo estimado:\*\* sin datos/);
   assert.match(emptyReport, /estado `pending`/);
 
-  console.log('OK verify-lineup-extractor: argumentos, esquema, prompt, validación, parseo, costo, persistencia y reporte.');
+  // ---------- extracción desde un flyer (visión) ----------
+  assert.strictEqual(normalizeFlyerDatesText('8 · 9 · 10 JUL', 2027), '8 - 9 - 10 JUL 2027');
+  assert.strictEqual(normalizeFlyerDatesText('8-10 JUL 2027', 2027), '8-10 JUL 2027');
+  assert.strictEqual(normalizeFlyerDatesText('8 · 9 · 10 JUL', null), '8 · 9 · 10 JUL');
+  assert.strictEqual(flyerSeenHash(FESTIVAL, 'https://x/a.jpg'), flyerSeenHash(FESTIVAL, 'https://x/a.jpg'));
+  assert.notStrictEqual(flyerSeenHash(FESTIVAL, 'https://x/a.jpg'), flyerSeenHash(FESTIVAL, 'https://x/b.jpg'));
+
+  const flyerMessages = buildFlyerPrompt({ festival: FESTIVAL, imageUrl: 'https://x/a.jpg' });
+  assert.strictEqual(flyerMessages[0].role, 'system');
+  assert.strictEqual(flyerMessages[1].content.find(part => part.type === 'image_url').image_url.url, 'https://x/a.jpg');
+  assert.match(flyerMessages[1].content[0].text, /cartel\/flyer oficial/);
+
+  const flyerFetch = fakeFetch(completion(JSON.stringify(validExtraction({
+    dates_text: '11 · 12 · 13 JUN',
+    page_edition_year: 2027,
+  }))));
+  const flyerRun = await extractFromFlyer({
+    festival: FESTIVAL, imageUrl: 'https://x/a.jpg', apiKey: 'k', fetchImpl: flyerFetch,
+  });
+  assert.strictEqual(flyerRun.ok, true);
+  assert.strictEqual(flyerRun.record.observationId, null);
+  assert.strictEqual(flyerRun.record.sourceUrl, 'https://x/a.jpg');
+  assert.strictEqual(flyerRun.record.artistsCount, 3);
+  assert.strictEqual(flyerRun.proposal.datesText, '11 - 12 - 13 JUN 2027');
+  assert.ok(flyerRun.warnings.some((warning) => /normalizado para comparar/.test(warning)));
+  const flyerBody = JSON.parse(flyerFetch.calls[0].init.body);
+  assert.strictEqual(
+    flyerBody.messages[1].content.find((part) => part.type === 'image_url').image_url.url,
+    'https://x/a.jpg',
+    'la imagen viaja como image_url, no como texto',
+  );
+  await assert.rejects(
+    () => extractFromFlyer({ festival: FESTIVAL, imageUrl: '', apiKey: 'k' }),
+    /no tiene flyer/,
+  );
+
+  console.log('OK verify-lineup-extractor: argumentos, esquema, prompt, validación, parseo, costo, persistencia, flyer y reporte.');
 }
 
 main().catch((error) => {

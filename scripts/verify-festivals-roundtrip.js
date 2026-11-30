@@ -107,6 +107,16 @@ const check = (cond, msg) => {
   check(fromDb.map(f => f.id).join(',') === json.map(f => f.id).join(','),
     'orden preservado: sale en el mismo orden que el JSON');
 
+  // Flyer (migracion 025): opcional, se omite cuando es NULL, igual que image.
+  const withoutFlyer = db.rowToFestival(rows[0]);
+  check(!Object.prototype.hasOwnProperty.call(withoutFlyer, 'flyer'),
+    'flyer NULL: la clave se omite del objeto publico');
+  const withFlyer = db.rowToFestival({ ...rows[0], flyer: 'https://example.com/cartel.jpg' });
+  check(withFlyer.flyer === 'https://example.com/cartel.jpg',
+    'flyer presente: se expone en el objeto publico');
+  check(db.UPDATABLE_FESTIVAL_FIELDS.flyer === 'flyer',
+    'flyer es editable desde el panel admin');
+
   console.log(fail ? `\n${fail} fallas` : '\nTodo OK');
   process.exit(fail ? 1 : 0);
 })();

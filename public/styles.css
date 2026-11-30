@@ -3226,6 +3226,28 @@ html.route-boot #loading { display: flex !important; }
   background: rgba(255, 107, 107, 0.1);
 }
 
+/* Botón "Extraer flyer" en la tabla de festivales: solo aparece si hay flyer. */
+.btn-extract-flyer {
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-extract-flyer:hover {
+  background: rgba(216, 242, 122, 0.12);
+}
+
+.btn-extract-flyer:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .lineup-status-badge {
   padding: 4px 10px;
   border-radius: 12px;
@@ -3271,6 +3293,116 @@ html.route-boot #loading { display: flex !important; }
 
 .admin-error-cell {
   color: #ff6b6b;
+}
+
+/* Admin - Flyers sugeridos por el radar (migracion 025) */
+.admin-flyers {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  margin-top: 14px;
+}
+
+.flyer-group {
+  background: var(--bg-secondary);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+.flyer-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.flyer-group-header h4 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 17px;
+}
+
+.flyer-current {
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.flyer-current-empty {
+  color: var(--text-muted);
+}
+
+.flyer-candidates-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.flyer-candidate-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-primary);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.flyer-candidate-preview {
+  display: block;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.flyer-candidate-preview img {
+  display: block;
+  width: 100%;
+  height: 260px;
+  object-fit: contain;
+}
+
+.flyer-candidate-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.flyer-score {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.flyer-reasons {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.flyer-source {
+  color: var(--spotify-green);
+  font-size: 12px;
+}
+
+.flyer-candidate-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+
+.edit-flyer-preview {
+  display: block;
+  max-width: 180px;
+  max-height: 240px;
+  margin-top: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 /* Admin - Propuestas de lineup del radar (paso 15) */

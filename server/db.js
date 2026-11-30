@@ -218,6 +218,9 @@ async function initDatabase() {
   await pool.query('ALTER TABLE festivals ADD COLUMN IF NOT EXISTS starts_on DATE');
   await pool.query('ALTER TABLE festivals ADD COLUMN IF NOT EXISTS ends_on DATE');
   await pool.query('ALTER TABLE festivals ADD COLUMN IF NOT EXISTS lineup_source_url TEXT');
+  // Flyer confirmado por el admin (migrations/025_festival_flyer.sql). NULL = la
+  // ficha no muestra cartel. No es galería a propósito.
+  await pool.query('ALTER TABLE festivals ADD COLUMN IF NOT EXISTS flyer TEXT');
 
   // Estado operativo del radar de lineups (migrations/017_festival_source_checks.sql).
   // Es una tabla companion: no se expone en rowToFestival() ni en el endpoint
@@ -256,6 +259,23 @@ async function initDatabase() {
       UNIQUE (festival_id, seen_hash)
     )`);
   await pool.query('CREATE INDEX IF NOT EXISTS lineup_source_observations_pending_idx ON lineup_source_observations (festival_id, detected_at DESC) WHERE processed_at IS NULL');
+  // Candidatas a flyer detectadas por el barrido (migrations/025). El admin
+  // confirma una y recién ahí se escribe festivals.flyer.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS festival_flyer_candidates (
+      id            BIGSERIAL PRIMARY KEY,
+      festival_id   TEXT NOT NULL REFERENCES festivals(id) ON DELETE CASCADE,
+      image_url     TEXT NOT NULL,
+      source_url    TEXT,
+      score         REAL NOT NULL DEFAULT 0,
+      reasons       TEXT[] NOT NULL DEFAULT '{}',
+      status        TEXT NOT NULL DEFAULT 'suggested'
+                      CHECK (status IN ('suggested', 'confirmed', 'dismissed')),
+      first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (festival_id, image_url)
+    )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS festival_flyer_candidates_status_idx ON festival_flyer_candidates (status, festival_id)');
   // Propuestas extraídas con IA (migrations/019_lineup_proposals.sql). El dev
   // local necesita la tabla para probar el panel admin; en producción la crea
   // la migración y esta función no corre (Vercel no llama initDatabase).
@@ -662,6 +682,11 @@ function rowToFestival(row) {
   // festivales.
   if (row.instagram) festival.instagram = row.instagram;
 
+  // Flyer confirmado por el admin (migracion 025). Igual que `image`/`instagram`:
+  // la clave se OMITE cuando no hay cartel, para que 62 festivales sigan con el
+  // mismo contrato público y la ficha no renderice nada.
+  if (row.flyer) festival.flyer = row.flyer;
+
   festival.lineupStatus = row.lineup_status;
   festival.lineup = row.lineup;
 
@@ -686,6 +711,7 @@ const FESTIVAL_COLUMNS = `
   id, name, city, location, country, dates, website,
   image, description, lineup_status, lineup, note,
   instagram,
+  flyer,
   tickets_status, tickets_on_sale_at::text AS tickets_on_sale_at, tickets_updated_at,
   sort_order
 `;
@@ -780,6 +806,7 @@ const UPDATABLE_FESTIVAL_FIELDS = {
   website: 'website',
   lineupSourceUrl: 'lineup_source_url',
   instagram: 'instagram',
+  flyer: 'flyer',
   image: 'image',
   description: 'description',
   lineupStatus: 'lineup_status',
@@ -920,6 +947,7 @@ async function rolloverFestival(id, nextYear) {
             starts_on     = NULL,
             ends_on       = NULL,
             dates         = $2,
+            flyer         = NULL,
             updated_at    = NOW()
       WHERE id            = $1
         AND ends_on       IS NOT NULL
@@ -929,7 +957,50 @@ async function rolloverFestival(id, nextYear) {
     [id, `${nextYear} (fecha por anunciar)`]
   );
 
+  // El flyer de la edición que terminó ya no sirve (mostraría el cartel viejo).
+  // Se borran también sus candidatas para que no reaparezcan en el panel. Si la
+  // tabla todavía no existe (entorno sin la 025), no se rompe el rollover.
+  if (result.rows[0]) {
+    try {
+      await pool.query('DELETE FROM festival_flyer_candidates WHERE festival_id = $1', [id]);
+    } catch (error) {
+      if (error.code !== '42P01') throw error;
+    }
+  }
+
   return result.rows[0] || null;
+}
+
+// Limpieza de flyers de ediciones terminadas, incluidas las que están en hiatus
+// (el rollover normal las saltea). La llama el rollover cuando se aplica.
+async function clearEndedFestivalFlyers(fecha = null) {
+  const params = [fecha || null];
+  const cleared = await pool.query(
+    `UPDATE festivals
+        SET flyer = NULL, updated_at = NOW()
+      WHERE flyer IS NOT NULL
+        AND ends_on IS NOT NULL
+        AND ends_on < COALESCE($1::date, CURRENT_DATE)
+      RETURNING id`,
+    params
+  );
+
+  let candidatesDeleted = 0;
+  try {
+    const deleted = await pool.query(
+      `DELETE FROM festival_flyer_candidates c
+        USING festivals f
+        WHERE c.festival_id = f.id
+          AND f.ends_on IS NOT NULL
+          AND f.ends_on < COALESCE($1::date, CURRENT_DATE)`,
+      params
+    );
+    candidatesDeleted = deleted.rowCount;
+  } catch (error) {
+    if (error.code !== '42P01') throw error;
+  }
+
+  return { cleared: cleared.rowCount, candidatesDeleted };
 }
 
 // ==========================================
@@ -1033,6 +1104,56 @@ async function getLineupProposalCounts() {
     counts[row.review_status] = row.count;
     return counts;
   }, { pending: 0, approved: 0, rejected: 0, superseded: 0 });
+}
+
+// Persiste una propuesta creada fuera del script (por ejemplo, la extracción
+// manual desde un flyer). Mismo contrato que el INSERT del extractor: única por
+// (festival_id, seen_hash) y solo se actualiza una fila que siga `pending`. Si
+// ya fue aprobada/rechazada no se pisa y devuelve null.
+async function createLineupProposal(record) {
+  const result = await pool.query(
+    `INSERT INTO public.lineup_proposals
+       (festival_id, observation_id, source_url, seen_hash, hash_version, model,
+        schema_version, lineup_status, artists_count, confidence, payload, extraction_error)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     ON CONFLICT (festival_id, seen_hash) DO UPDATE
+       SET source_url = EXCLUDED.source_url,
+           model = EXCLUDED.model,
+           schema_version = EXCLUDED.schema_version,
+           lineup_status = EXCLUDED.lineup_status,
+           artists_count = EXCLUDED.artists_count,
+           confidence = EXCLUDED.confidence,
+           payload = EXCLUDED.payload,
+           extraction_error = EXCLUDED.extraction_error,
+           updated_at = NOW()
+       WHERE public.lineup_proposals.review_status = 'pending'
+     RETURNING id, review_status, lineup_status, artists_count, confidence`,
+    [
+      record.festivalId,
+      record.observationId || null,
+      record.sourceUrl,
+      record.seenHash,
+      record.hashVersion,
+      record.model,
+      record.schemaVersion,
+      record.lineupStatus,
+      record.artistsCount,
+      record.confidence,
+      record.payload,
+      record.extractionError,
+    ]
+  );
+  return result.rows[0] || null;
+}
+
+async function getLineupProposalByHash(festivalId, seenHash) {
+  const result = await pool.query(
+    `SELECT id, review_status
+       FROM public.lineup_proposals
+      WHERE festival_id = $1 AND seen_hash = $2`,
+    [festivalId, seenHash]
+  );
+  return result.rows[0] || null;
 }
 
 // Aprueba una propuesta en una transacción: o se publica el lineup y se marca
@@ -1208,6 +1329,146 @@ async function rejectLineupProposal(id, { reviewedBy } = {}) {
   } finally {
     client.release();
   }
+}
+
+// ==========================================
+// Candidatas a flyer del radar (migracion 025)
+// ==========================================
+//
+// El barrido guarda imágenes del HTML que podrían ser el cartel de la edición.
+// El admin confirma una y recién ahí se escribe `festivals.flyer`. Ninguna otra
+// función de este archivo toca `flyer`: el radar nunca publica solo, igual que
+// con los lineups y los datos de festival.
+
+const FLYER_CANDIDATE_COLUMNS = `
+  c.id, c.festival_id, c.image_url, c.source_url, c.score, c.reasons,
+  c.status, c.first_seen_at, c.last_seen_at, f.name AS festival_name, f.flyer AS festival_flyer
+`;
+
+function rowToFlyerCandidate(row) {
+  return {
+    id: Number(row.id),
+    festivalId: row.festival_id,
+    festivalName: row.festival_name,
+    imageUrl: row.image_url,
+    sourceUrl: row.source_url,
+    score: row.score === null || row.score === undefined ? null : Number(row.score),
+    reasons: Array.isArray(row.reasons) ? row.reasons : [],
+    status: row.status,
+    festivalFlyer: row.festival_flyer || null,
+    firstSeenAt: row.first_seen_at,
+    lastSeenAt: row.last_seen_at,
+  };
+}
+
+async function getFlyerCandidates(status = 'suggested') {
+  const result = await pool.query(
+    `SELECT ${FLYER_CANDIDATE_COLUMNS}
+       FROM public.festival_flyer_candidates c
+       JOIN public.festivals f ON f.id = c.festival_id
+      WHERE ($1::text IS NULL OR c.status = $1)
+      ORDER BY f.name ASC, c.score DESC, c.id ASC
+      LIMIT 300`,
+    [status || null]
+  );
+  return result.rows.map(rowToFlyerCandidate);
+}
+
+async function getFlyerCandidateCounts() {
+  const result = await pool.query(
+    `SELECT status, COUNT(*)::int AS count
+       FROM public.festival_flyer_candidates
+      GROUP BY status`
+  );
+  return result.rows.reduce((counts, row) => {
+    counts[row.status] = row.count;
+    return counts;
+  }, { suggested: 0, confirmed: 0, dismissed: 0 });
+}
+
+// Confirmar una candidata publica su URL en `festivals.flyer` y descarta las
+// demás sugeridas del mismo festival (ya hay un cartel elegido). Todo en una
+// transacción: o queda el flyer y el estado, o no se toca nada.
+async function confirmFlyerCandidate(id) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const selected = await client.query(
+      `SELECT id, festival_id, image_url, status
+         FROM public.festival_flyer_candidates
+        WHERE id = $1
+        FOR UPDATE`,
+      [id]
+    );
+    const candidate = selected.rows[0];
+    if (!candidate) {
+      const error = new Error('Candidata no encontrada.');
+      error.proposalCode = 'NOT_FOUND';
+      error.statusCode = 404;
+      throw error;
+    }
+    if (candidate.status !== 'suggested') {
+      const error = new Error('La candidata ya fue revisada.');
+      error.proposalCode = 'ALREADY_REVIEWED';
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const festival = await client.query(
+      `UPDATE public.festivals
+          SET flyer = $2, updated_at = NOW()
+        WHERE id = $1
+        RETURNING id, name, flyer`,
+      [candidate.festival_id, candidate.image_url]
+    );
+    if (!festival.rows[0]) {
+      const error = new Error('Festival no encontrado.');
+      error.proposalCode = 'NOT_FOUND';
+      error.statusCode = 404;
+      throw error;
+    }
+
+    await client.query(
+      `UPDATE public.festival_flyer_candidates
+          SET status = 'confirmed', last_seen_at = NOW()
+        WHERE id = $1`,
+      [candidate.id]
+    );
+    await client.query(
+      `UPDATE public.festival_flyer_candidates
+          SET status = 'dismissed', last_seen_at = NOW()
+        WHERE festival_id = $1 AND id <> $2 AND status = 'suggested'`,
+      [candidate.festival_id, candidate.id]
+    );
+
+    await client.query('COMMIT');
+    return {
+      festivalId: festival.rows[0].id,
+      festivalName: festival.rows[0].name,
+      flyer: festival.rows[0].flyer,
+    };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function dismissFlyerCandidate(id) {
+  const result = await pool.query(
+    `UPDATE public.festival_flyer_candidates
+        SET status = 'dismissed', last_seen_at = NOW()
+      WHERE id = $1 AND status = 'suggested'
+      RETURNING id, festival_id, image_url`,
+    [id]
+  );
+  if (!result.rows[0]) return null;
+  return {
+    id: Number(result.rows[0].id),
+    festivalId: result.rows[0].festival_id,
+    imageUrl: result.rows[0].image_url,
+  };
 }
 
 // ==========================================
@@ -1656,17 +1917,26 @@ module.exports = {
   getFestivalsEndedBefore,
   getFestivalsReportRows,
   rolloverFestival,
+  clearEndedFestivalFlyers,
   // Campos que PUT /api/admin/festivals/:id puede escribir. Exportado para que
   // un test pueda verificar que el SET de la query sale de acá y de otro lugar.
   UPDATABLE_FESTIVAL_FIELDS,
   // Propuestas del radar de lineups (paso 15)
   getLineupProposals,
   getLineupProposalCounts,
+  createLineupProposal,
+  getLineupProposalByHash,
   // Mapeo fila -> propuesta. Exportado para testear `proposalDates`/`datesChanged`
   // sin una base real.
   rowToProposal,
   approveLineupProposal,
   rejectLineupProposal,
+  // Candidatas a flyer (migracion 025)
+  getFlyerCandidates,
+  getFlyerCandidateCounts,
+  confirmFlyerCandidate,
+  dismissFlyerCandidate,
+  rowToFlyerCandidate,
   // Propuestas de datos de festival (fase 4, paso 18/19)
   getFestivalFactProposals,
   getFestivalFactProposalCounts,

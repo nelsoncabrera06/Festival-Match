@@ -15,6 +15,8 @@
 // - Todo lo que no encaja en el esquema se rechaza con un error explícito; una
 //   propuesta inválida se guarda como fallo visible y nunca se publica.
 
+const crypto = require('crypto');
+
 const { MAX_EXCERPT_CHARS, normalizeForMatch } = require('./lineupHtml');
 
 const EXTRACTION_SCHEMA_VERSION = 1;
@@ -184,6 +186,130 @@ function buildPrompt({ festival, observation, maxExcerptChars = MAX_EXCERPT_CHAR
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: userContent },
   ];
+}
+
+// ---------------------------------------------------------------------------
+// Extracción desde el flyer (imagen).
+// ---------------------------------------------------------------------------
+//
+// Mismo esquema y misma validación que la extracción de texto; solo cambia la
+// entrada: en vez de un extracto de página se manda la URL del cartel como
+// `image_url`. El modelo ya acepta imagen (DeepSeek V4.1 Flash, input text+image).
+//
+// No descarga la imagen: OpenRouter la pide. La URL viene de `festivals.flyer`,
+// que el admin confirmó a mano. Esto NO publica nada: devuelve una propuesta que
+// sigue el mismo circuito de revisión (Admin → Propuestas de lineup).
+
+const FLYER_INSTRUCTION = [
+  'La imagen adjunta es el cartel/flyer oficial de la edición.',
+  'Transcribí los nombres de artistas que se ven en la imagen, agrupados por día si el cartel los separa.',
+  'No inventes ni completes nombres que no estén escritos. Si el cartel dice "and many more to be announced", usá lineup_status "partial".',
+  'En dates_text copiá el rango de fechas tal como está impreso en el cartel. Si el año de la edición aparece abreviado (por ejemplo "\'27"), completalo al año de cuatro dígitos (2027); no agregues años que el cartel no indique.',
+].join(' ');
+
+// Normaliza `dates_text` de un flyer para que el parser determinístico pueda
+// compararlo: los carteles usan separadores tipográficos ("8·9·10 JUL") y a
+// veces omiten el año porque ya está en el logo ("NOS alive '27"). No inventa:
+// usa el año de la edición del catálogo y solo si el texto no trae uno.
+function normalizeFlyerDatesText(datesText, targetYear) {
+  if (typeof datesText !== 'string') return datesText;
+  const text = datesText.trim();
+  if (!text || !targetYear) return text;
+  if (/\b(19|20)\d{2}\b/.test(text)) return text;
+  const normalized = text.replace(/[·•]/g, '-').replace(/\s+/g, ' ').trim();
+  return `${normalized} ${targetYear}`;
+}
+
+function flyerSeenHash(festival, imageUrl) {
+  return crypto.createHash('sha256')
+    .update(`flyer:${festival.id || festival.festivalId || ''}:${imageUrl}`)
+    .digest('hex');
+}
+
+function buildFlyerPrompt({ festival, imageUrl }) {
+  const lineup = Array.isArray(festival.lineup) ? festival.lineup : [];
+  const targetYear = targetYearOf(festival);
+  const sample = lineup.slice(0, 15).join(', ');
+  const context = [
+    `Festival: ${festival.name || festival.id}`,
+    festival.city || festival.country ? `Ubicación: ${[festival.city, festival.country].filter(Boolean).join(', ')}` : null,
+    `Edición del catálogo: ${targetYear || 'año desconocido'}${festival.dates ? ` (${festival.dates})` : ''}`,
+    `Estado actual en el catálogo: ${festival.lineupStatus || festival.lineup_status || 'desconocido'}`,
+    `Artistas ya guardados en el catálogo: ${lineup.length}${sample ? ` (${sample}${lineup.length > 15 ? ', …' : ''})` : ''}`,
+    FLYER_INSTRUCTION,
+  ].filter(Boolean);
+
+  return [
+    { role: 'system', content: SYSTEM_PROMPT },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: context.join('\n') },
+        { type: 'image_url', image_url: { url: imageUrl } },
+      ],
+    },
+  ];
+}
+
+async function extractFromFlyer({
+  festival, imageUrl, apiKey, model = DEFAULT_MODEL, fetchImpl,
+  timeoutMs = 60000,
+} = {}) {
+  if (!imageUrl) throw new Error('El festival no tiene flyer confirmado.');
+
+  // Observación sintética: no hay una fila en lineup_source_observations porque
+  // no hubo un cambio de texto. El hash del flyer es estable por festival+URL y
+  // es lo que hace idempotente la propuesta.
+  const observation = {
+    id: null,
+    sourceUrl: imageUrl,
+    seenHash: flyerSeenHash(festival, imageUrl),
+    hashVersion: 0,
+    title: `${festival.name || festival.id} — flyer`,
+    excerpt: '',
+  };
+
+  const messages = buildFlyerPrompt({ festival, imageUrl });
+  const response = await requestProposal({ apiKey, model, messages, fetchImpl, timeoutMs });
+  const validation = validateExtraction(response.extraction, { festival, observation });
+  const usage = estimateCost(response.usage);
+  const warnings = [...validation.warnings];
+  if (response.format === 'json_object') {
+    warnings.push('El proveedor no aceptó el esquema estricto: se usó json_object.');
+  }
+
+  // El panel compara fechas interpretadas. Un flyer sin año ("8·9·10 JUL")
+  // quedaría "sin interpretar"; se completa con el año de la edición.
+  if (validation.ok && validation.proposal) {
+    const original = validation.proposal.datesText;
+    validation.proposal.datesText = normalizeFlyerDatesText(
+      original,
+      validation.proposal.targetYear || targetYearOf(festival),
+    );
+    if (validation.proposal.datesText !== original) {
+      warnings.push(`dates_text normalizado para comparar: "${original}" → "${validation.proposal.datesText}".`);
+    }
+  }
+
+  const record = buildProposalRecord({
+    festival,
+    observation,
+    proposal: validation.ok ? validation.proposal : null,
+    model: response.model || model,
+    error: validation.ok ? null : validation.errors.join(' '),
+  });
+
+  return {
+    ok: validation.ok,
+    record,
+    proposal: validation.proposal,
+    errors: validation.errors,
+    warnings,
+    usage,
+    model: response.model || model,
+    format: response.format,
+    observation,
+  };
 }
 
 function stripFences(content) {
@@ -509,11 +635,15 @@ module.exports = {
   PRICING_PER_TOKEN,
   SYSTEM_PROMPT,
   TICKET_STATUSES,
+  buildFlyerPrompt,
   buildPrompt,
   buildProposalRecord,
   cleanArtistName,
   estimateCost,
+  extractFromFlyer,
+  flyerSeenHash,
   isValidIsoDate,
+  normalizeFlyerDatesText,
   parseCompletion,
   proposalJsonSchema,
   requestProposal,

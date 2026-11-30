@@ -10,8 +10,9 @@ const path = require('path');
 const { Client } = require('pg');
 const { fetchSource } = require('../server/lineupSourceFetcher');
 const {
-  RELEVANT_HASH_VERSION, analyzeRelevantContent, analyzeVisibleText, extractTitle,
-  findLineupHits, htmlToVisibleText, refineTriageWithLineup,
+  MAX_FLYER_CANDIDATES, RELEVANT_HASH_VERSION, analyzeRelevantContent, analyzeVisibleText,
+  extractImageCandidates, extractTitle, findLineupHits, htmlToVisibleText,
+  refineTriageWithLineup,
 } = require('../server/lineupHtml');
 const { isCheckDue, nextCheckAt } = require('../server/sourceSchedule');
 
@@ -93,6 +94,7 @@ function mapSourceRow(row) {
     name: row.name,
     lineupSourceUrl: row.lineup_source_url,
     lineup: row.lineup,
+    dates: row.dates,
     startsOn: row.starts_on,
     endsOn: row.ends_on,
     lineupStatus: row.lineup_status,
@@ -117,7 +119,7 @@ async function loadSources(client, options) {
   try {
     const rows = await readOnlyRows(client,
       `SELECT f.id, f.name, f.lineup_source_url, f.lineup,
-              f.starts_on, f.ends_on, f.lineup_status,
+              f.dates, f.starts_on, f.ends_on, f.lineup_status,
               c.next_check_at, c.last_seen_hash, c.etag, c.last_modified,
               c.last_checked_at, c.last_http_status, c.last_error, c.consecutive_failures,
               c.hash_version
@@ -134,7 +136,7 @@ async function loadSources(client, options) {
     console.error('Aviso: falta el esquema de estado (migrations/017 y 018). Se barre sin estado persistido ni observaciones.');
     const rows = await readOnlyRows(client,
       `SELECT f.id, f.name, f.lineup_source_url, f.lineup,
-              f.starts_on, f.ends_on, f.lineup_status
+              f.dates, f.starts_on, f.ends_on, f.lineup_status
          FROM public.festivals f
         WHERE ${filter}
         ORDER BY f.id
@@ -181,7 +183,11 @@ function renderMarkdown(report) {
     `- **Sin cambios (304):** ${report.summary.notModified}`,
     `- **Errores:** ${report.summary.errors}`,
     `- **HTML candidato:** ${report.summary.candidateHtml}`,
+    `- **Candidatas a flyer encontradas:** ${report.summary.flyerCandidates ?? 0}`,
   ];
+  if (applied && report.summary.flyerCandidatesInserted !== undefined) {
+    lines.push(`- **Candidatas a flyer nuevas en la base:** ${report.summary.flyerCandidatesInserted}`);
+  }
   if (observations) {
     lines.push(`- **Observaciones nuevas:** ${observations.inserted}`);
     lines.push(`- **Línea base:** ${observations.baseline}`);
@@ -221,6 +227,34 @@ function renderMarkdown(report) {
       : 'Dry run: no se escribió estado en la base. Las fechas de "Próximo chequeo" son las que se guardarían con `--apply-state`.');
   }
   return `${lines.join('\n')}\n`;
+}
+
+// Año de la edición del catálogo. Se usa para puntuar candidatas a flyer: un
+// cartel "NA27_..." suma, uno "NA24_..." se descarta. No se usa la carpeta de
+// upload porque el cartel 2027 suele vivir en uploads/2026/11/.
+function targetYearOf(row) {
+  // `starts_on` puede venir como Date (pg parsea DATE) o como string ISO si la
+  // query hace `::text`. Se aceptan los dos.
+  const startsOn = row.startsOn;
+  if (startsOn instanceof Date && !Number.isNaN(startsOn.getTime())) {
+    return startsOn.getFullYear();
+  }
+  if (startsOn) {
+    const year = Number(String(startsOn).slice(0, 4));
+    if (Number.isInteger(year) && year > 1990) return year;
+  }
+  const match = String(row.dates || '').match(/\b(19|20)\d{2}\b/);
+  return match ? Number(match[0]) : null;
+}
+
+// Solo buscamos imágenes cuando el texto no alcanza: el catálogo tiene artistas
+// pero la página no los muestra, o el texto visible es tan corto que parece
+// renderizado por JavaScript. Así el barrido no llena de candidatas páginas
+// que ya funcionan por texto.
+function shouldLookForFlyer(analysis, lineupHits) {
+  if (!analysis) return false;
+  if (analysis.triage === 'lineup_not_in_html' || analysis.triage === 'possibly_js_or_blocked') return true;
+  return Boolean(lineupHits && lineupHits.total > 0 && lineupHits.matched === 0);
 }
 
 async function scanRows(rows, { concurrency = 2, now = new Date(), fetch = fetchSource } = {}) {
@@ -270,6 +304,15 @@ async function scanRows(rows, { concurrency = 2, now = new Date(), fetch = fetch
             analyzeVisibleText(visibleText, extractTitle(html)),
             lineupHits,
           );
+          // Candidatas a flyer: solo cuando el texto no muestra el lineup (el
+          // caso NOS Alive: el cartel es una imagen y los nombres no están en el
+          // HTML). El admin las confirma desde el panel.
+          const flyerCandidates = shouldLookForFlyer(analysis, lineupHits)
+            ? extractImageCandidates(html, {
+              pageUrl: fetched.finalUrl || row.lineupSourceUrl,
+              year: targetYearOf(row),
+            })
+            : [];
           result = {
             id: row.id, name: row.name, sourceUrl: row.lineupSourceUrl,
             startedAt, durationMs: Date.now() - startMs, status: fetched.status,
@@ -282,6 +325,7 @@ async function scanRows(rows, { concurrency = 2, now = new Date(), fetch = fetch
             relevantHash: relevant.hash,
             relevantHashVersion: relevant.hashVersion,
             relevantText: relevant.text,
+            flyerCandidates,
             etag: fetched.etag, lastModified: fetched.lastModified, finalUrl: fetched.finalUrl,
           };
         }
@@ -397,6 +441,37 @@ function decideObservation(row, result) {
   return { action: 'observe', reason: 'cambio', previousHash: state.lastSeenHash };
 }
 
+// Guarda las candidatas a flyer. Idempotente por (festival, url): una candidata
+// descartada o confirmada NO se reactiva si la página la vuelve a mencionar.
+// Devuelve cuántas se insertaron por primera vez.
+async function saveFlyerCandidates(client, festivalId, sourceUrl, candidates) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return 0;
+  let inserted = 0;
+  for (const candidate of candidates.slice(0, MAX_FLYER_CANDIDATES)) {
+    try {
+      const result = await client.query(
+        `INSERT INTO public.festival_flyer_candidates
+           (festival_id, image_url, source_url, score, reasons)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (festival_id, image_url) DO UPDATE
+           SET score = GREATEST(festival_flyer_candidates.score, EXCLUDED.score),
+               reasons = EXCLUDED.reasons,
+               source_url = EXCLUDED.source_url,
+               last_seen_at = NOW()
+           WHERE festival_flyer_candidates.status = 'suggested'
+         RETURNING (xmax = 0) AS inserted`,
+        [festivalId, candidate.url, sourceUrl || null, candidate.score, candidate.reasons]
+      );
+      if (result.rows[0] && result.rows[0].inserted) inserted += 1;
+    } catch (error) {
+      // Entorno sin migrations/025: el barrido sigue funcionando sin candidatas.
+      if (error.code === '42P01') return inserted;
+      throw error;
+    }
+  }
+  return inserted;
+}
+
 // Inserta la observación una sola vez por festival+hash. Devuelve true si
 // insertó y false si ya existía (idempotente ante reintentos).
 async function saveObservation(client, row, result) {
@@ -457,6 +532,17 @@ async function main(argv = process.argv.slice(2)) {
         if (decision) result.observation = decision.action;
         try {
           await saveSourceState(client, result, row, now);
+          if (result.flyerCandidates && result.flyerCandidates.length) {
+            // Las candidatas son un extra: si fallan, no deben impedir que se
+            // guarde la observación y que el extractor corra.
+            try {
+              result.flyerCandidatesInserted = await saveFlyerCandidates(
+                client, row.id, row.lineupSourceUrl, result.flyerCandidates,
+              );
+            } catch (error) {
+              result.flyerCandidatesError = error.message;
+            }
+          }
           if (options.observe && decision) {
             if (decision.action === 'observe') {
               const created = await saveObservation(client, row, result);
@@ -500,6 +586,8 @@ async function main(argv = process.argv.slice(2)) {
         candidateHtml: results.filter((row) => row.triage === 'candidate_html').length,
         candidateWithArtists: results.filter((row) => row.triage === 'candidate_html' && row.lineupArtistMatched > 0).length,
         sourceWithAnyArtistHit: results.filter((row) => row.lineupArtistMatched > 0).length,
+        flyerCandidates: results.reduce((n, row) => n + (row.flyerCandidates?.length || 0), 0),
+        flyerCandidatesInserted: results.reduce((n, row) => n + (row.flyerCandidatesInserted || 0), 0),
         triage: results.reduce((counts, row) => {
           const key = row.triage || 'error';
           counts[key] = (counts[key] || 0) + 1;

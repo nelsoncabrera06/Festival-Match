@@ -280,6 +280,23 @@ soporte irregular de salida estructurada), aunque sirven para una comparación p
       `14-16 Mayo 2027`. No urge porque las fechas iguales ya no ofrecen el checkbox; el formateador
       en español vive en `scripts/festival-facts.js` y compartirlo sería un refactor aparte.
 
+### Parser: lista de 3+ días y abreviaturas de mes (30/11/2026)
+
+- [x] **Caso real:** Pukkelpop publica `19-20-21-22 AUG 2027` y el catálogo dice `19-22 Agosto 2027`.
+      Son la misma fecha, pero el panel mostraba "(no se pudo interpretar automáticamente)" y parecía
+      una propuesta de cambio. `datesChanged` era `null` porque `parseDateRange()` devolvía `null`.
+- [x] `server/dateRange.js` ahora entiende **listas de 3+ días con guiones** del mismo mes
+      (`19-20-21-22`, también con en/em dash): toma el mínimo y el máximo, o sea 19–22. Antes
+      `mismoMes` solo veía el último par (`21-22`) y, como el mes no estaba en la tabla, caía en null.
+- [x] Se agregaron **abreviaturas de mes de 3 letras** (`JAN`…`DEC`; `MAY` ya existía) para que
+      `AUG`, `JUN`, `SEP`, etc. se interpreten. Si la forma de 3+ días se reconoce pero el mes es
+      desconocido, se devuelve `null` a propósito, sin dejar que `mismoMes` lea solo el último par.
+- [x] Tests nuevos en `npm run test:dates` (`CASOS_PROPUESTAS`): `19-20-21-22 AUG 2027`,
+      con prefijo de texto, 2026, en dash, 3 días, 2 días con abreviatura, mes desconocido y día
+      inválido. `npm run test:dates` y `npm run test:approval` pasan.
+- [x] **No cambia ninguna fecha del catálogo**: es interpretación pura. El panel pasa a mostrar
+      "iguales a las del catálogo" y no ofrece actualizar fechas.
+
 ### Instagram oficial del festival (23/11/2026)
 
 - [x] **Motivo:** Quilmes Rock 2027 anunció el lineup primero en Instagram (02/11/2026) mientras su
@@ -371,6 +388,71 @@ soporte irregular de salida estructurada), aunque sirven para una comparación p
       el resto (60) omite la clave `tickets`.
 - [ ] **Fuera de alcance:** mostrar "próximo anuncio del lineup" (`lineup_announcement`) sigue
       solo en la propuesta. Es el mismo patrón y se puede resolver igual cuando se decida.
+
+### Flyers: detección de candidatas + confirmación humana (30/11/2026)
+
+- [x] **Se reintrodujo el flyer, pero como UNA URL, no galería.** La 022 había eliminado
+      `flyer`/`flyer_images`; el problema era mantener muchos posters. Ahora
+      `migrations/025_festival_flyer.sql` agrega `festivals.flyer TEXT` y una tabla
+      `festival_flyer_candidates`. **Aplicada en Supabase el 30/11/2026** (column + tabla + RLS +
+      revoke), antes del deploy: el código nuevo hace `SELECT ... flyer`. Verificado con
+      `information_schema` y `pg_class`.
+- [x] `rowToFestival` expone `flyer` y **omite la clave cuando es NULL** (mismo criterio que
+      `image`/`instagram`). El admin puede cargarlo a mano en el modal de festival o vaciarlo.
+- [x] `server/lineupHtml.js` (`extractImageCandidates`) detecta candidatas en `<img>` y
+      `background-image` inline. Keywords multilingües (`cartaz`, `cartel`, `poster`, `flyer`,
+      `lineup`, `affiche`, `plakat`, `geral`, `diario`...). **Ojo:** no alcanza con "lineup";
+      `NA27_Cartaz_Geral_EN` es el caso real y "cartaz" es póster en portugués.
+- [x] El año se busca en el **nombre/alt**, no en la carpeta de upload: el cartel 2027 vive en
+      `uploads/2026/11/`. Se penalizan ediciones viejas (`NA24`, `2013`), logos, sponsors,
+      miniaturas y hosts distintos. Prueba real sobre NOS Alive: 3 candidatas, top
+      `NA27_Cartaz_Geral_EN` score 95 y las dos `NA27_LineUp...` score 85; el cartel de 2013 quedó
+      fuera.
+- [x] El barrido guarda candidatas **solo con `--apply-state`** y **solo cuando el texto no muestra
+      el lineup** (`lineup_not_in_html` / `possibly_js_or_blocked`). UPSERT idempotente por
+      `(festival_id, image_url)`; una candidata descartada o confirmada no se reactiva.
+- [x] **Panel admin → tab "Flyers"** con badge de pendientes: agrupa por festival, muestra
+      thumbnails, score y motivos. "Usar este flyer" escribe `festivals.flyer` en una transacción y
+      descarta las demás sugeridas del festival; "Descartar" no toca el catálogo.
+      `GET /api/admin/flyer-candidates` (+ `?counts=1`), `POST .../:id/confirm` y
+      `POST .../:id/dismiss`, todos con `requireAuth` + `requireAdmin`.
+- [x] **Ficha pública:** bloque "Cartel oficial" debajo del lineup, solo si `festival.flyer` existe.
+      Reusa `.festival-footer-flyer`/`.festival-full-flyer` (que habían quedado huérfanas),
+      `loading="lazy"` y `onerror` para ocultar si la URL muere. i18n es/en/fi.
+- [x] **Rollover:** `rolloverFestival` pone `flyer = NULL` y borra las candidatas del festival.
+      `clearEndedFestivalFlyers()` limpia además los festivales en hiatus (que el rollover normal
+      saltea). Así no queda el cartel de una edición pasada.
+- [x] **Reporte semanal:** sección "Flyers sugeridos" con previews y link a Admin → Flyers.
+      `has_news` incluye candidatas descubiertas en los últimos 7 días; una candidata vieja sigue
+      listada pero no reabre el issue.
+- [x] Tests: `npm run test:sweep` (detección, ediciones viejas, URL relativa, background-image, sin
+      falsos positivos), `npm run test:festivals` (flyer opcional + whitelist) y
+      `npm run test:radar` (sección, `has_news`, candidata vieja). Todos pasan.
+- [x] Validación real: migración y confirmación en Supabase con `ROLLBACK`; UPSERT de candidatas
+      (insert/update/descartada que no revive) con `ROLLBACK`. Barrido dry run de NOS Alive con las
+      3 candidatas correctas; corrida puntual `--apply-state --force --festival=nos-alive` dejó las
+      candidatas ids 4-6 en la base para probar el panel.
+- [x] **Fase 3 implementada (30/11/2026): extracción del lineup desde el flyer (visión).**
+      `server/lineupExtractor.js` tiene `extractFromFlyer()`: manda la URL del flyer como
+      `image_url` al mismo modelo (`deepseek-v4.1-flash-1017`, input text+image), con el mismo
+      esquema estricto y la misma validación que el extractor de texto. No descarga la imagen.
+      `normalizeFlyerDatesText()` convierte separadores de cartel (`8·9·10`) a guiones y completa el
+      año del catálogo cuando el flyer solo dice `'27`, para que el panel pueda comparar fechas.
+      **No publica nada**: crea una propuesta `pending` normal.
+- [x] Endpoint `POST /api/admin/festivals/:id/extract-flyer-lineup` (requireAuth + requireAdmin).
+      Exige `festivals.flyer`; guarda con `db.createLineupProposal()` (idempotente por
+      festival+hash del flyer; si ya fue revisada devuelve 409). Botón **"Extraer flyer"** en la
+      tabla de Festivales, visible solo si el festival tiene flyer. Al terminar ofrece ir a
+      "Propuestas de lineup".
+- [x] `vercel.json` sube `maxDuration` a 60 s para `app.js`: la extracción real tardó ~10 s y el
+      default de Vercel puede cortar la función.
+- [x] Prueba real con el cartel de NOS Alive: 22 artistas con día, `partial`, confianza 0.90-0.95,
+      costo ~USD 0,00044-0,0007 por corrida. Se creó la propuesta id 25 (pending) para revisar. La
+      ruta está cubierta en `npm run test:extract` con fetch simulado (prompt, `image_url`, hash y
+      normalización de fechas), sin red.
+- [ ] **Acción de deploy:** `OPENROUTER_API_KEY` tiene que estar también en **Vercel → Environment
+      Variables** (hoy está en `.env` local y en el secret de GitHub Actions, no en Vercel). Sin
+      eso, el botón devuelve "Falta OPENROUTER_API_KEY en el entorno".
 
 ### Radar de lineups — paso 18: datos de festivales en hiatus (09/11/2026)
 
@@ -1363,6 +1445,7 @@ exactamente qué variable crear y en qué archivo.
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | Credenciales de la app Spotify; secretos solo en `.env`/Vercel |
 | `SPOTIFY_REDIRECT_URI` | Debe coincidir **exactamente** con el URI permitido en Spotify Dashboard. Ojo: en local quedó en `127.0.0.1` |
 | `SPOTIFY_TOKEN_ENCRYPTION_KEY` | 32 bytes en base64; `openssl rand -base64 32`. **No la cambies ni la dupliques en Preview** (ver paso 6) |
+| `OPENROUTER_API_KEY` | Necesaria en `.env` local, en el secret de GitHub Actions (workflow semanal) **y en Vercel** (botón "Extraer flyer"). Sin ella, la extracción por visión falla con "Falta OPENROUTER_API_KEY en el entorno" |
 
 Nunca commitear `.env`. Ya está en `.gitignore`. El repo es **público**: auditar el historial
 con `git log --all -p -S '<secreto>'` antes dedadeclarar que está limpio.

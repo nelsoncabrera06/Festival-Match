@@ -428,6 +428,10 @@
                 <span>Sugerencias</span><span class="admin-tab-count-group"><span class="admin-tab-count-sep">:</span><span id="admin-suggestions-tab-count" class="admin-tab-count-plain">—</span></span>
               </button>
               <button class="admin-tab-btn" data-admin-tab="festivals">Festivales</button>
+              <button class="admin-tab-btn" data-admin-tab="flyers">
+                <span>Flyers</span>
+                <span id="admin-flyers-pending-badge" class="admin-tab-count" hidden>0</span>
+              </button>
               <button class="admin-tab-btn" data-admin-tab="proposals">
                 <span>Propuestas de lineup</span>
                 <span id="admin-proposals-pending-badge" class="admin-tab-count" hidden>0</span>
@@ -506,6 +510,18 @@
                   <!-- Filas se cargan dinamicamente -->
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          <!-- Seccion: Flyers sugeridos -->
+          <div id="admin-flyers-section" class="admin-section" style="display: none;">
+            <p class="admin-proposals-help">
+              El radar detecta imágenes del HTML que podrían ser el cartel de la edición (por ejemplo
+              cuando el lineup está publicado solo como imagen). Confirmá la correcta: se publica en
+              la ficha del festival. Las descartadas no vuelven a aparecer.
+            </p>
+            <div id="admin-flyers" class="admin-flyers">
+              <!-- Las candidatas se cargan dinamicamente -->
             </div>
           </div>
 
@@ -731,6 +747,14 @@
             <label for="edit-festival-instagram">Instagram</label>
             <input type="url" id="edit-festival-instagram" class="form-input" placeholder="https://www.instagram.com/cuenta/">
             <small>Enlace a la cuenta o al post oficial. Se muestra en la ficha del festival. Sirve para anuncios que salen solo en redes (ej. Quilmes Rock 2027).</small>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="edit-festival-flyer">Flyer (URL del cartel)</label>
+            <input type="url" id="edit-festival-flyer" class="form-input" placeholder="https://.../cartel.jpg">
+            <small>Flyer oficial de la edición. Vacío = la ficha no muestra nada. Se puede cargar a mano o confirmando una sugerencia en el tab Flyers.</small>
+            <img id="edit-festival-flyer-preview" class="edit-flyer-preview" alt="Vista previa del flyer" style="display: none;">
           </div>
         </div>
         <div class="form-row">

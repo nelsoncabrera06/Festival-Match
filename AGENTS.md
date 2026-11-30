@@ -222,6 +222,36 @@ soporte irregular de salida estructurada), aunque sirven para una comparación p
       `requireAuth` + `requireAdmin`.
 - [x] Solo UI: no toca la base, el extractor ni el flujo de aprobación.
 
+### Link a la ficha pública desde el título de la propuesta (30/11/2026)
+
+- [x] En "Propuestas de lineup", el nombre del festival del título (ej. "Sziget Festival" en
+      "Sziget Festival - Parcial") ahora es un link que abre `/festival/<festivalId>` en otra pestaña
+      (`target="_blank" rel="noopener noreferrer"`), para comparar la ficha antes y después de
+      aprobar. El badge de estado queda fuera del link.
+- [x] La URL es **relativa** (`/festival/sziget`), no `http://localhost:8080/...`: funciona igual en
+      localhost y en producción y respeta la regla de no hardcodear dominios en `public/`.
+- [x] Si la propuesta no trae `festivalId`, el nombre se muestra como texto plano (sin link roto).
+      Estilo `.proposal-festival-link` en `styles.css`: sin flecha `↗`, sin subrayado; solo pasa a
+      lima (`var(--accent)`) al hover/foco con una transición corta.
+- [x] También se quitó el `↗` del link de **Fuente** de cada propuesta (queda el dominio limpio).
+- [x] Solo UI: no toca la base, el extractor ni el flujo de aprobación.
+
+### Anti-flash del router SPA en deep links (30/11/2026)
+
+- [x] **No es Next.js.** El proyecto es vanilla JS + History API sin build step. `index.html`
+      arranca con `#landing` visible y el router real decide la sección recién después de varios
+      `await` en `init()` (`I18N.init()` → `initializeRegion()` → `updateCurrentYear()` →
+      `checkAuth()` → `handleInitialRoute()`). Por eso al abrir `/festival/sziget` en otra pestaña
+      se veía la landing un instante antes de la ficha.
+- [x] Fix: un script inline en el `<head>` de `index.html` agrega `route-boot` a `<html>` cuando
+      `location.pathname` no es `/` ni `/index.html`. `styles.css` oculta `#landing` y muestra
+      `#loading` con `!important` mientras esa clase esté presente, así el primer paint ya es el
+      loader correcto y no la home.
+- [x] `showSection()` (primer paso del router) quita `route-boot`; desde ahí mandan los `display`
+      inline de siempre. En `/` no se agrega la clase y la landing se ve instantánea como antes.
+- [x] El script inline corre en el `<head>` después de las hojas de estilo (render-blocking), así
+      que la clase queda puesta antes del primer paint. Solo UI: no toca backend ni datos.
+
 ### Fechas de propuestas: formato numérico y comparación con el catálogo (23/11/2026)
 
 - [x] **Problema real:** Steelfest publica `13-15.05.2027` y el panel mostraba

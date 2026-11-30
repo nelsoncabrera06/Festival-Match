@@ -17,6 +17,18 @@
     window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
   </script>
   <script defer src="/_vercel/insights/script.js"></script>
+  <!-- Anti-flash del router SPA: en un deep link (cualquier ruta que no sea la
+       landing) ocultamos la home desde el primer paint y mostramos el loader,
+       en vez de dejar la landing visible mientras app.js resuelve la ruta.
+       `showSection()` quita la clase cuando ya sabe qué sección mostrar. -->
+  <script>
+    (function () {
+      var path = window.location.pathname;
+      if (path !== '/' && path !== '/index.html') {
+        document.documentElement.classList.add('route-boot');
+      }
+    })();
+  </script>
 </head>
 
 <body>

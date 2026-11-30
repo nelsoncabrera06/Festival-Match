@@ -66,6 +66,14 @@ body {
   background-clip: text;
 }
 
+/* Anti-flash de ruteo (SPA sin framework). Un script inline en index.html pone
+   `route-boot` en <html> cuando la URL es un deep link, y `showSection()` la
+   quita al resolver la ruta. Mientras dura, ocultamos la landing y mostramos el
+   loader: así no se ve la home un instante antes de /festival/..., /admin, etc.
+   El !important tiene que ganarle al display inline de las secciones. */
+html.route-boot #landing { display: none !important; }
+html.route-boot #loading { display: flex !important; }
+
 /* Landing Section */
 .landing {
   display: grid;
@@ -3305,6 +3313,19 @@ body {
   margin: 0 0 6px;
   font-size: 18px;
   color: var(--text-primary);
+}
+
+/* El nombre del festival en el título abre su ficha en otra pestaña.
+   Sin subrayado: solo cambia a lima al pasar el mouse o al enfocar con teclado. */
+.proposal-festival-link {
+  color: inherit;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.proposal-festival-link:hover,
+.proposal-festival-link:focus-visible {
+  color: var(--accent);
 }
 
 .proposal-meta-line {

@@ -92,7 +92,14 @@ async function updateCurrentYear() {
 }
 
 // Inicializacion
-document.addEventListener('DOMContentLoaded', init);
+document.addEventListener('DOMContentLoaded', () => {
+  // Si init() falla antes de que el router decida la sección, liberamos el bloqueo
+  // anti-flash de index.html para no dejar la página trabada en el loader.
+  init().catch((err) => {
+    console.error('Error inicializando la app:', err);
+    document.documentElement.classList.remove('route-boot');
+  });
+});
 
 async function init() {
   // Inicializar sistema de internacionalizacion
@@ -946,6 +953,13 @@ function renderAdminProposalCard(proposal) {
   const statusLabel = {
     confirmed: 'Confirmado', partial: 'Parcial', unannounced: 'Sin anunciar'
   }[proposal.lineupStatus] || (proposal.lineupStatus || '—');
+  // El nombre del festival abre su ficha en otra pestaña para comparar antes/después
+  // de aprobar. Ruta relativa a propósito: nunca hardcodear el dominio en public/
+  // (funciona igual en localhost y en producción).
+  const festivalLabel = proposal.festivalName || proposal.festivalId || '—';
+  const festivalTitle = proposal.festivalId
+    ? `<a class="proposal-festival-link" href="/festival/${encodeURIComponent(proposal.festivalId)}" target="_blank" rel="noopener noreferrer" title="Abrir ficha del festival en otra pestaña">${escapeHtml(festivalLabel)}</a>`
+    : escapeHtml(festivalLabel);
   const proposalDates = proposal.proposalDates;
   // `datesChanged` lo calcula el backend comparando los rangos ya interpretados:
   // "13-15.05.2027" y "13-15 Mayo 2027" son la misma fecha. Si es false, no hay
@@ -958,7 +972,7 @@ function renderAdminProposalCard(proposal) {
 
   const facts = [
     `<div><strong>Fuente:</strong> ${proposal.sourceUrl
-      ? `<a href="${escapeHtml(proposal.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(proposal.sourceUrl)} ↗</a>`
+      ? `<a href="${escapeHtml(proposal.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(proposal.sourceUrl)}</a>`
       : '—'}</div>`,
     `<div><strong>Fechas actuales del catálogo:</strong> ${escapeHtml(proposal.festivalDates || '—')}</div>`,
     `<div><strong>Fechas propuestas:</strong> ${proposalDates && proposalDates.text
@@ -1001,7 +1015,7 @@ function renderAdminProposalCard(proposal) {
     <article class="admin-proposal-card" data-proposal-id="${proposal.id}">
       <div class="proposal-card-header">
         <div>
-          <h4>${escapeHtml(proposal.festivalName || proposal.festivalId)} <span class="lineup-status-badge ${escapeHtml(proposal.lineupStatus || '')}">${escapeHtml(statusLabel)}</span></h4>
+          <h4>${festivalTitle} <span class="lineup-status-badge ${escapeHtml(proposal.lineupStatus || '')}">${escapeHtml(statusLabel)}</span></h4>
           <p class="proposal-meta-line">
             Detectada ${formatProposalDate(proposal.firstSeenAt)} · ${escapeHtml(proposal.model || 'modelo desconocido')}
             · esquema v${escapeHtml(String(proposal.schemaVersion ?? '—'))}
@@ -2038,6 +2052,9 @@ async function confirmDeleteMyAccount() {
 // ==========================================
 
 function showSection(section) {
+  // Ya hay una sección decidida: liberamos el bloqueo anti-flash que puso
+  // index.html en los deep links (ver `route-boot` en styles.css).
+  document.documentElement.classList.remove('route-boot');
   elements.landing.style.display = section === 'landing' ? 'grid' : 'none';
   elements.loading.style.display = section === 'loading' ? 'flex' : 'none';
   elements.preferences.style.display = section === 'preferences' ? 'block' : 'none';

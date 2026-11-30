@@ -382,6 +382,9 @@ function setupEventListeners() {
   document.getElementById('register-form')?.addEventListener('submit', handleRegister);
 
   document.getElementById('logo-home')?.addEventListener('click', (e) => {
+    // Cmd (Mac) / Ctrl (Windows) + click: no interceptar. El <a href="/festivals">
+    // abre la home en una pestaña nueva como cualquier link.
+    if (e.metaKey || e.ctrlKey) return;
     e.preventDefault();
     navigateTo(currentUser || isDemo ? '/festivals' : '/');
   });
@@ -431,9 +434,21 @@ function setupEventListeners() {
     }
   });
 
-  // Tabs
+  // Tabs. Los tabs son <button>, así que Cmd/Ctrl+click no abre una pestaña por
+  // sí solo: lo resolvemos a mano con la misma ruta que usa el router.
+  const TAB_ROUTES = { festivals: '/festivals', artists: '/artists', admin: '/admin' };
   elements.tabs?.forEach(tab => {
-    tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+    tab.addEventListener('click', (event) => {
+      if (event.metaKey || event.ctrlKey) {
+        const route = TAB_ROUTES[tab.dataset.tab];
+        if (route) {
+          event.preventDefault();
+          window.open(route, '_blank', 'noopener,noreferrer');
+        }
+        return;
+      }
+      switchTab(tab.dataset.tab);
+    });
   });
 
   // Busqueda de artistas en tab

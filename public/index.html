@@ -492,12 +492,14 @@
           <!-- Seccion: Festivales -->
           <div id="admin-festivals-section" class="admin-section" style="display: none;">
             <div class="admin-festivals-header">
-              <span id="admin-festivals-count">0 festivales</span>
+              <div class="admin-festivals-header-left">
+                <span id="admin-festivals-count">0 festivales</span>
+                <div class="admin-festivals-search">
+                  <input type="search" id="admin-festivals-search" class="search-input"
+                    placeholder="Buscar festival..." autocomplete="off" aria-label="Buscar festival">
+                </div>
+              </div>
               <button type="button" id="admin-lineup-rollover-btn" class="btn-secondary">Rotar festivales vencidos</button>
-            </div>
-            <div class="admin-festivals-search">
-              <input type="search" id="admin-festivals-search" class="search-input"
-                placeholder="Buscar festival..." autocomplete="off" aria-label="Buscar festival">
             </div>
             <div id="admin-festivals-table-container">
               <table class="admin-festivals-table">

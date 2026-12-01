@@ -127,7 +127,10 @@ async function main() {
     }
 
     withNews += 1;
-    console.log(`- ${user.email}: ${newsletter.items.length} novedades — ${newsletter.items.map((item) => item.title).join(' | ')}`);
+    const summary = newsletter.items
+      .map((group) => `${group.festivalName}: ${(group.events || []).map((event) => event.title).join(', ')}`)
+      .join(' | ');
+    console.log(`- ${user.email}: ${newsletter.items.length} festival(es) con novedades — ${summary}`);
 
     if (!options.apply) continue;
     try {

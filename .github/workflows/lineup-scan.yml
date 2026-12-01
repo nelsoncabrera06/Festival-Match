@@ -120,3 +120,17 @@ jobs:
             --title "${{ steps.report.outputs.title }}" \
             --body-file radar-weekly.md \
             --assignee "nelsoncabrera06"
+
+      - name: Enviar newsletter semanal
+        # Sale después del reporte. Solo manda a los suscriptos que tengan
+        # novedades; un fallo de email no invalida la corrida del radar.
+        if: always()
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ALLOW_LOCAL_PRODUCTION_DB: 'true'
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          NEWSLETTER_SECRET: ${{ secrets.NEWSLETTER_SECRET }}
+          NEWSLETTER_FROM: ${{ vars.NEWSLETTER_FROM }}
+          APP_URL: https://festivalmatch.vercel.app
+        run: node scripts/newsletter.js --apply

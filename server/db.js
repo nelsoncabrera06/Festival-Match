@@ -439,6 +439,130 @@ async function deleteUser(userId) {
   return result.rows[0] || null;
 }
 
+// ==========================================
+// Newsletter semanal (migracion 027)
+// ==========================================
+
+function rowToNewsletterUser(row) {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    optIn: Boolean(row.newsletter_opt_in),
+    optedAt: row.newsletter_opted_at || null,
+    lastSentAt: row.newsletter_last_sent_at || null,
+  };
+}
+
+async function getNewsletterUsers() {
+  const result = await pool.query(
+    `SELECT id, email, name, role, newsletter_opt_in, newsletter_opted_at, newsletter_last_sent_at
+       FROM users
+      ORDER BY created_at DESC`
+  );
+  return result.rows.map(rowToNewsletterUser);
+}
+
+async function setNewsletterOptIn(userId, optIn) {
+  const result = await pool.query(
+    `UPDATE users
+        SET newsletter_opt_in = $2,
+            newsletter_opted_at = CASE WHEN $2 THEN NOW() ELSE NULL END
+      WHERE id = $1
+      RETURNING id, email, name, role, newsletter_opt_in, newsletter_opted_at, newsletter_last_sent_at`,
+    [userId, Boolean(optIn)]
+  );
+  return result.rows[0] ? rowToNewsletterUser(result.rows[0]) : null;
+}
+
+// Datos que necesita el builder para un usuario: sus festivales favoritos y
+// las novedades de la ventana (lineups aprobados, fechas aprobadas, artistas).
+async function getNewsletterData(userId, since) {
+  const sinceDate = since instanceof Date ? since : new Date(since || Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const favorites = await pool.query(
+    `SELECT f.id, f.name, f.city, f.country, f.dates, f.lineup_status, f.lineup,
+            f.tickets_status, f.tickets_on_sale_at::text AS tickets_on_sale_at,
+            f.tickets_updated_at
+       FROM user_festivals uf
+       JOIN festivals f ON f.id = uf.festival_id
+      WHERE uf.user_id = $1
+      ORDER BY f.name ASC`,
+    [userId]
+  );
+  const festivals = favorites.rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    city: row.city,
+    country: row.country,
+    dates: row.dates,
+    lineupStatus: row.lineup_status,
+    lineup: Array.isArray(row.lineup) ? row.lineup : [],
+    ticketsStatus: row.tickets_status || null,
+    ticketsOnSaleAt: row.tickets_on_sale_at || null,
+    ticketsUpdatedAt: row.tickets_updated_at || null,
+  }));
+  const ids = festivals.map((festival) => festival.id);
+  if (!ids.length) {
+    return { festivals, lineupProposals: [], factProposals: [], artists: [] };
+  }
+
+  const [lineups, facts, artists] = await Promise.all([
+    pool.query(
+      `SELECT festival_id, lineup_status, artists_count, reviewed_at
+         FROM lineup_proposals
+        WHERE review_status = 'approved'
+          AND festival_id = ANY($1::text[])
+          AND reviewed_at > $2
+        ORDER BY reviewed_at DESC`,
+      [ids, sinceDate]
+    ),
+    pool.query(
+      `SELECT festival_id, proposed_dates, proposed_lineup_status, reviewed_at
+         FROM festival_fact_proposals
+        WHERE review_status = 'approved'
+          AND festival_id = ANY($1::text[])
+          AND reviewed_at > $2
+        ORDER BY reviewed_at DESC`,
+      [ids, sinceDate]
+    ),
+    pool.query('SELECT artist_name FROM user_artists WHERE user_id = $1', [userId]),
+  ]);
+
+  return {
+    festivals,
+    lineupProposals: lineups.rows.map((row) => ({
+      festivalId: row.festival_id,
+      lineupStatus: row.lineup_status,
+      artistsCount: row.artists_count,
+      reviewedAt: row.reviewed_at,
+    })),
+    factProposals: facts.rows.map((row) => ({
+      festivalId: row.festival_id,
+      proposedDates: row.proposed_dates,
+      proposedLineupStatus: row.proposed_lineup_status,
+      reviewedAt: row.reviewed_at,
+    })),
+    artists: artists.rows.map((row) => row.artist_name),
+  };
+}
+
+async function markNewsletterSent(userId) {
+  await pool.query('UPDATE users SET newsletter_last_sent_at = NOW() WHERE id = $1', [userId]);
+  return true;
+}
+
+async function unsubscribeNewsletter(userId) {
+  const result = await pool.query(
+    `UPDATE users
+        SET newsletter_opt_in = FALSE, newsletter_opted_at = NULL
+      WHERE id = $1
+      RETURNING id, email`,
+    [userId]
+  );
+  return result.rows[0] || null;
+}
+
 async function getUserRole(userId) {
   const result = await pool.query('SELECT role FROM users WHERE id = $1', [userId]);
   return result.rows[0]?.role || 'user';
@@ -1900,6 +2024,13 @@ module.exports = {
   registerUser,
   loginUser,
   deleteUser,
+  // Newsletter semanal (migracion 027)
+  getNewsletterUsers,
+  setNewsletterOptIn,
+  getNewsletterData,
+  markNewsletterSent,
+  unsubscribeNewsletter,
+  rowToNewsletterUser,
   // Roles
   getUserRole,
   isAdmin,

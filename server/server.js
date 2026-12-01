@@ -74,6 +74,10 @@ const auth = require('./auth');
 const { buildRolloverReport } = require('./rolloverReport');
 const { extractFromFlyer } = require('./lineupExtractor');
 const { uploadFlyer } = require('./supabaseStorage');
+const {
+  buildNewsletter, renderUnsubscribePage, unsubscribeUrlFor, verifyUnsubscribeToken,
+} = require('./newsletter');
+const { LOGO_CID, sendNewsletterEmail } = require('./mailer');
 const bcrypt = require('bcryptjs');
 const SALT_ROUNDS = 10;
 
@@ -1212,6 +1216,135 @@ function registerServer(app) {
       res.status(500).json({ error: 'Error al eliminar usuario' });
     }
   });
+
+  // ==========================================
+  // ADMIN - Newsletter semanal (migracion 027)
+  // ==========================================
+
+  // URL pública para los links del email. En localhost usa http; en Vercel https.
+  function requestAppUrl(req) {
+    const host = req.get('host');
+    if (!host) return process.env.APP_URL || 'https://festivalmatch.vercel.app';
+    const local = host.startsWith('localhost') || host.startsWith('127.0.0.1');
+    return `${local ? 'http' : 'https'}://${host}`;
+  }
+
+  app.get('/api/admin/newsletter/users', auth.requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const users = await db.getNewsletterUsers();
+      res.json({ users });
+    } catch (err) {
+      console.error('Error leyendo usuarios del newsletter:', err.message);
+      res.status(500).json({ error: 'Error al leer los usuarios' });
+    }
+  });
+
+  app.put('/api/admin/newsletter/users/:id', auth.requireAuth, requireAdmin, async (req, res) => {
+    const userId = Number(req.params.id);
+    if (!Number.isInteger(userId) || userId <= 0) {
+      return res.status(400).json({ error: 'id inválido' });
+    }
+    if (typeof req.body.optIn !== 'boolean') {
+      return res.status(400).json({ error: 'optIn debe ser booleano' });
+    }
+    try {
+      const user = await db.setNewsletterOptIn(userId, req.body.optIn);
+      if (!user) return res.status(404).json({ error: 'Usuario no encontrado' });
+      res.json({ success: true, user });
+    } catch (err) {
+      console.error('Error actualizando newsletter del usuario:', err.message);
+      res.status(500).json({ error: 'Error al actualizar la suscripción' });
+    }
+  });
+
+  // Envía un email de prueba SOLO al admin logueado. Incluye un item de muestra
+  // si no hay novedades reales, para poder ver el diseño.
+  app.post('/api/admin/newsletter/test', auth.requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const user = req.user;
+      const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const appUrl = process.env.APP_URL || requestAppUrl(req);
+      const unsubscribeUrl = unsubscribeUrlFor(user.id, process.env.NEWSLETTER_SECRET, appUrl);
+      const data = await db.getNewsletterData(user.id, since);
+      const newsletter = buildNewsletter({
+        user, data, since, appUrl, unsubscribeUrl, sample: true, logoSrc: `cid:${LOGO_CID}`,
+      });
+      const sent = await sendNewsletterEmail({
+        to: user.email,
+        subject: newsletter.subject,
+        html: newsletter.html,
+        text: newsletter.text,
+        unsubscribeUrl,
+      });
+      res.json({
+        success: true,
+        to: user.email,
+        subject: newsletter.subject,
+        items: newsletter.items.length,
+        id: sent && sent.id ? sent.id : null,
+      });
+    } catch (err) {
+      const config = /RESEND_API_KEY|NEWSLETTER_SECRET/.test(err.message);
+      console.error('Error enviando newsletter de prueba:', err.message);
+      res.status(config ? 400 : 500).json({ error: err.message || 'Error al enviar la prueba' });
+    }
+  });
+
+  // Vista previa del email en el navegador (no envía nada). Sirve para probar el
+  // diseño sin configurar Resend.
+  app.get('/api/admin/newsletter/preview', auth.requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const user = req.user;
+      const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const appUrl = requestAppUrl(req);
+      const unsubscribeUrl = unsubscribeUrlFor(user.id, process.env.NEWSLETTER_SECRET, appUrl);
+      const data = await db.getNewsletterData(user.id, since);
+      const newsletter = buildNewsletter({ user, data, since, appUrl, unsubscribeUrl, sample: true });
+      res.type('html').send(newsletter.html);
+    } catch (err) {
+      console.error('Error generando preview del newsletter:', err.message);
+      res.status(500).type('text').send(err.message || 'Error al generar el preview');
+    }
+  });
+
+  // Baja del newsletter sin login, con token HMAC firmado. GET para el link del
+  // email; POST para el "one-click" de Gmail (List-Unsubscribe-Post).
+  async function unsubscribeNewsletterHandler(req, res, { json = false } = {}) {
+    const userId = Number(req.query.u);
+    const token = String(req.query.t || '');
+    const appUrl = process.env.APP_URL || requestAppUrl(req);
+    const secret = process.env.NEWSLETTER_SECRET;
+
+    if (!Number.isInteger(userId) || userId <= 0 || !verifyUnsubscribeToken(userId, token, secret)) {
+      if (json) return res.status(400).json({ error: 'Enlace inválido' });
+      return res.status(400).send(renderUnsubscribePage({
+        ok: false, message: 'El enlace de baja no es válido o ya expiró.', appUrl,
+      }));
+    }
+
+    try {
+      const user = await db.unsubscribeNewsletter(userId);
+      if (!user) {
+        if (json) return res.status(404).json({ error: 'Usuario no encontrado' });
+        return res.status(404).send(renderUnsubscribePage({
+          ok: false, message: 'El usuario no existe.', appUrl,
+        }));
+      }
+      if (json) return res.json({ success: true });
+      res.send(renderUnsubscribePage({
+        ok: true, message: 'Listo. Ya no vas a recibir el newsletter.', appUrl,
+      }));
+    } catch (err) {
+      console.error('Error desuscribiendo del newsletter:', err.message);
+      if (json) return res.status(500).json({ error: 'Error al desuscribir' });
+      res.status(500).send(renderUnsubscribePage({
+        ok: false, message: 'No se pudo procesar la baja. Probá de nuevo.', appUrl,
+      }));
+    }
+  }
+
+  app.get('/api/newsletter/unsubscribe', (req, res) => unsubscribeNewsletterHandler(req, res));
+  app.post('/api/newsletter/unsubscribe', (req, res) => unsubscribeNewsletterHandler(req, res, { json: true }));
 
   // ==========================================
   // BUSQUEDA DE ARTISTAS (MusicBrainz)

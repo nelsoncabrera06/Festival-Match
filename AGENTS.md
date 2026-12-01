@@ -496,6 +496,43 @@ soporte irregular de salida estructurada), aunque sirven para una comparación p
       derivó bien (`https://ujtkurimrtonnqeizucr.supabase.co`).
 - [ ] **Falta en Vercel:** agregar `SUPABASE_SERVICE_ROLE_KEY` a Environment Variables (Production).
       `SUPABASE_URL` es opcional (se deriva de `DATABASE_URL`).
+
+### Newsletter semanal (30/11/2026)
+
+- [x] **Migración 027 aplicada en Supabase:** `users.newsletter_opt_in` (default FALSE),
+      `newsletter_opted_at` y `newsletter_last_sent_at`. Nadie recibe nada hasta que el admin lo
+      active en **Usuarios → Newsletter**.
+- [x] **Contenido:** novedades de los festivales favoritos del usuario en la ventana desde el
+      último envío (o 7 días, tope 30): lineups aprobados por el radar, entradas a la venta/
+      preventa/agotadas/próximamente y fechas actualizadas. Si alguno de sus artistas aparece en el
+      lineup nuevo, se menciona. **Solo se envía si hay al menos una novedad.**
+- [x] **Panel:** sub-tab **Newsletter** dentro de Usuarios, con checkbox por usuario, contador de
+      suscriptos y **"Enviar prueba a mi email"** (manda una muestra si no hay novedades). El
+      newsletter real corre en el workflow semanal.
+- [x] **CLI** `scripts/newsletter.js`: `--dry` (default, muestra quién tiene novedades),
+      `--apply` (envía y marca `newsletter_last_sent_at`) y `--test=<email>`. El workflow
+      `lineup-scan.yml` corre `--apply` después del reporte, con `continue-on-error`.
+- [x] **Baja sin login:** link HMAC en cada email (`/api/newsletter/unsubscribe?u=&t=`), GET para
+      el link y POST para el one-click de Gmail (`List-Unsubscribe-Post`). No toca lineups.
+- [x] **Header y estilo (30/11/2026):** email verde oscuro con la paleta del tema. El logo real de
+      la app va como **PNG embebido por CID** (`server/assets/festival-match-logo.png` + attachment
+      inline de Resend), no como URL remota: los clientes bloquean imágenes externas y el header
+      salía roto. El preview usa `public/img/festival-match-logo.png`. Logo 30% más chico (210 px).
+      El grupo de muestra usa el asunto genérico, sin repetir "Festival Match".
+- [x] **Proveedor: Resend** (HTTP, funciona desde Vercel y GitHub Actions). Variables:
+      `RESEND_API_KEY`, `NEWSLETTER_SECRET` (firma de baja) y opcional `NEWSLETTER_FROM`
+      (default `Festival Match <onboarding@resend.dev>`, que solo entrega al dueño de la cuenta).
+      Para enviar a todos los usuarios hay que verificar un dominio en Resend y cambiar
+      `NEWSLETTER_FROM`; el código no cambia.
+- [x] **Nelson quedó suscripto** (`nelsoncabrera06@gmail.com`, id 13). Los demás usuarios siguen en
+      FALSE hasta que se activen desde el panel.
+- [x] Tests `npm run test:newsletter`: token HMAC, builder (lineup/entradas/fechas/artistas), sin
+      novedades, muestra, HTML/texto y Resend con fetch simulado. Pasa toda la suite.
+- [ ] **Setup pendiente:** crear la cuenta de Resend con `nelsoncabrera06@gmail.com`, generar una
+      API key y agregar `RESEND_API_KEY` + `NEWSLETTER_SECRET` en `.env`, en **Vercel** (botón de
+      prueba) y en **GitHub Actions** (workflow semanal). Generar el secreto con
+      `openssl rand -hex 32`.
+
 - [x] **Caso Quilmes Rock (diagnóstico 30/11/2026):** la fuente oficial es
       `https://www.quilmesrock.com.ar/faqs` y se revisó hoy (HTTP 200, sin errores); el FAQ no
       publica la grilla. El lineup está solo en Instagram, y el radar no lee Instagram (CDN 403).

@@ -574,25 +574,61 @@
 
           <!-- Seccion: Usuarios -->
           <div id="admin-users-section" class="admin-section active">
-            <div class="admin-users-header">
-              <span id="admin-users-count">0 usuarios</span>
+            <div class="admin-subtabs">
+              <button type="button" class="admin-subtab active" data-users-tab="users">Usuarios</button>
+              <button type="button" class="admin-subtab" data-users-tab="newsletter">Newsletter</button>
             </div>
-            <div id="admin-users-table-container">
-              <table class="admin-users-table">
-                <thead>
-                  <tr>
-                    <th>Email</th>
-                    <th>Nombre</th>
-                    <th>Rol</th>
-                    <th>Last.fm</th>
-                    <th>Creado</th>
-                    <th>Acciones</th>
-                  </tr>
-                </thead>
-                <tbody id="admin-users-tbody">
-                  <!-- Filas se cargan dinamicamente -->
-                </tbody>
-              </table>
+
+            <div id="admin-users-list-section">
+              <div class="admin-users-header">
+                <span id="admin-users-count">0 usuarios</span>
+              </div>
+              <div id="admin-users-table-container">
+                <table class="admin-users-table">
+                  <thead>
+                    <tr>
+                      <th>Email</th>
+                      <th>Nombre</th>
+                      <th>Rol</th>
+                      <th>Last.fm</th>
+                      <th>Creado</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="admin-users-tbody">
+                    <!-- Filas se cargan dinamicamente -->
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div id="admin-newsletter-section" style="display: none;">
+              <p class="admin-proposals-help">
+                El newsletter sale los lunes y solo si hay novedades de los festivales favoritos de cada
+                usuario (lineup, entradas o fechas). Marcá quién lo recibe. La baja se hace desde el
+                mismo email, sin login.
+              </p>
+              <div class="admin-newsletter-actions">
+                <button type="button" id="admin-newsletter-preview" class="btn-secondary">Ver preview</button>
+                <button type="button" id="admin-newsletter-test" class="btn-secondary">Enviar prueba a mi email</button>
+                <span id="admin-newsletter-count" class="admin-newsletter-count"></span>
+                <span id="admin-newsletter-status" class="admin-newsletter-status"></span>
+              </div>
+              <div id="admin-newsletter-table-container">
+                <table class="admin-users-table">
+                  <thead>
+                    <tr>
+                      <th>Email</th>
+                      <th>Nombre</th>
+                      <th>Recibe</th>
+                      <th>Último envío</th>
+                    </tr>
+                  </thead>
+                  <tbody id="admin-newsletter-tbody">
+                    <!-- Se carga dinamicamente -->
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>

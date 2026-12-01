@@ -3890,8 +3890,62 @@ html.route-boot #loading { display: flex !important; }
 }
 
 /* Admin Users Table */
-#admin-users-table-container {
+#admin-users-table-container,
+#admin-newsletter-table-container {
   overflow-x: auto;
+}
+
+.admin-subtabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.admin-subtab {
+  padding: 8px 12px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.admin-subtab:hover {
+  color: var(--text-primary);
+}
+
+.admin-subtab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.admin-newsletter-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+
+.admin-newsletter-count,
+.admin-newsletter-status {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.admin-newsletter-status.ok {
+  color: var(--accent);
+}
+
+.admin-newsletter-status.error {
+  color: #ff6b6b;
+}
+
+.admin-newsletter-toggle {
+  cursor: pointer;
 }
 
 .admin-users-header {

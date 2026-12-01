@@ -42,6 +42,7 @@ let adminProposalsData = []; // Cache de propuestas de lineup para admin
 let adminFactsData = []; // Cache de propuestas de datos para admin
 let adminFlyerCandidatesData = []; // Cache de candidatas a flyer para admin
 let currentAdminFestivalSearch = ''; // Filtro de la tabla de Festivales del admin
+let currentUsersTab = 'users'; // Sub-tab de Usuarios: users | newsletter
 let flyerManualFestivalId = ''; // Festival elegido en "Cargar flyer a mano"
 let userToDelete = null; // Usuario pendiente de eliminar
 
@@ -308,6 +309,14 @@ function cacheElements() {
   elements.adminUsersSection = document.getElementById('admin-users-section');
   elements.adminUsersTbody = document.getElementById('admin-users-tbody');
   elements.adminUsersCount = document.getElementById('admin-users-count');
+  elements.adminUsersSubtabs = document.querySelectorAll('[data-users-tab]');
+  elements.adminUsersListSection = document.getElementById('admin-users-list-section');
+  elements.adminNewsletterSection = document.getElementById('admin-newsletter-section');
+  elements.adminNewsletterTbody = document.getElementById('admin-newsletter-tbody');
+  elements.adminNewsletterCount = document.getElementById('admin-newsletter-count');
+  elements.adminNewsletterStatus = document.getElementById('admin-newsletter-status');
+  elements.adminNewsletterTest = document.getElementById('admin-newsletter-test');
+  elements.adminNewsletterPreview = document.getElementById('admin-newsletter-preview');
   elements.adminUsersTabCount = document.getElementById('admin-users-tab-count');
   elements.adminSuggestionsTabCount = document.getElementById('admin-suggestions-tab-count');
 
@@ -560,6 +569,16 @@ function setupEventListeners() {
     btn.addEventListener('click', () => {
       switchAdminTab(btn.dataset.adminTab);
     });
+  });
+
+  // Sub-tabs de Usuarios: Usuarios / Newsletter
+  elements.adminUsersSubtabs?.forEach(btn => {
+    btn.addEventListener('click', () => switchUsersTab(btn.dataset.usersTab));
+  });
+  elements.adminNewsletterTbody?.addEventListener('change', handleNewsletterToggle);
+  elements.adminNewsletterTest?.addEventListener('click', sendNewsletterTest);
+  elements.adminNewsletterPreview?.addEventListener('click', () => {
+    window.open('/api/admin/newsletter/preview', '_blank', 'noopener,noreferrer');
   });
 
   // Admin - filtros y acciones de propuestas de lineup
@@ -1847,8 +1866,9 @@ function switchAdminTab(tab) {
   if (tab === 'facts') {
     loadAdminFacts();
   }
-  if (tab === 'users' && adminUsersData.length === 0) {
-    loadAdminUsers();
+  if (tab === 'users') {
+    switchUsersTab(currentUsersTab);
+    if (adminUsersData.length === 0) loadAdminUsers();
   }
 }
 
@@ -2445,6 +2465,143 @@ function renderAdminUsersTable() {
   }).join('');
 
   elements.adminUsersTbody.innerHTML = html;
+}
+
+// ---------------------------------------------------------------------------
+// Admin - Newsletter (sub-tab de Usuarios)
+// ---------------------------------------------------------------------------
+
+function switchUsersTab(tab) {
+  currentUsersTab = tab === 'newsletter' ? 'newsletter' : 'users';
+  elements.adminUsersSubtabs?.forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.usersTab === currentUsersTab);
+  });
+  if (elements.adminUsersListSection) {
+    elements.adminUsersListSection.style.display = currentUsersTab === 'users' ? 'block' : 'none';
+  }
+  if (elements.adminNewsletterSection) {
+    elements.adminNewsletterSection.style.display = currentUsersTab === 'newsletter' ? 'block' : 'none';
+  }
+  if (currentUsersTab === 'newsletter') loadAdminNewsletter();
+}
+
+function setNewsletterStatus(message, type = '') {
+  const status = elements.adminNewsletterStatus;
+  if (!status) return;
+  status.textContent = message || '';
+  status.classList.toggle('ok', type === 'ok');
+  status.classList.toggle('error', type === 'error');
+}
+
+function updateNewsletterCount(users = []) {
+  if (!elements.adminNewsletterCount) return;
+  const subscribed = users.filter((user) => user.optIn).length;
+  elements.adminNewsletterCount.textContent = users.length
+    ? `${subscribed} de ${users.length} suscriptos`
+    : '';
+}
+
+async function loadAdminNewsletter() {
+  if (!isUserAdmin || !elements.adminNewsletterTbody) return;
+  elements.adminNewsletterTbody.innerHTML = `
+    <tr>
+      <td colspan="4" class="admin-loading-cell">
+        <div class="mini-loader"></div>
+        <span>Cargando usuarios...</span>
+      </td>
+    </tr>
+  `;
+  try {
+    const response = await fetch('/api/admin/newsletter/users', { credentials: 'include' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Error al cargar usuarios');
+    renderAdminNewsletterUsers(data.users || []);
+  } catch (err) {
+    console.error('Error loading newsletter users:', err);
+    elements.adminNewsletterTbody.innerHTML = `
+      <tr><td colspan="4" class="admin-error-cell">${escapeHtml(err.message || 'Error al cargar usuarios')}</td></tr>
+    `;
+  }
+}
+
+function renderAdminNewsletterUsers(users) {
+  if (!elements.adminNewsletterTbody) return;
+  updateNewsletterCount(users);
+
+  if (!users.length) {
+    elements.adminNewsletterTbody.innerHTML = `
+      <tr><td colspan="4" class="admin-empty-cell">No hay usuarios registrados</td></tr>
+    `;
+    return;
+  }
+
+  elements.adminNewsletterTbody.innerHTML = users.map((user) => `
+    <tr data-id="${user.id}">
+      <td class="user-email-cell">${escapeHtml(user.email)}</td>
+      <td>${escapeHtml(user.name || '-')}</td>
+      <td>
+        <input type="checkbox" class="admin-newsletter-toggle" ${user.optIn ? 'checked' : ''}
+          aria-label="Recibir newsletter">
+      </td>
+      <td>${user.lastSentAt ? formatProposalDate(user.lastSentAt) : '—'}</td>
+    </tr>
+  `).join('');
+}
+
+async function handleNewsletterToggle(event) {
+  const checkbox = event.target.closest('.admin-newsletter-toggle');
+  if (!checkbox) return;
+  const row = checkbox.closest('tr');
+  const userId = Number(row?.dataset.id);
+  if (!Number.isInteger(userId) || userId <= 0) return;
+
+  const optIn = checkbox.checked;
+  checkbox.disabled = true;
+  setNewsletterStatus(optIn ? 'Activando...' : 'Desactivando...');
+
+  try {
+    const response = await fetch(`/api/admin/newsletter/users/${userId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ optIn }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Error al guardar');
+    setNewsletterStatus(optIn ? 'Suscripto.' : 'Desuscripto.', 'ok');
+    await loadAdminNewsletter();
+  } catch (err) {
+    checkbox.checked = !optIn;
+    setNewsletterStatus(err.message || 'Error al guardar', 'error');
+  } finally {
+    checkbox.disabled = false;
+  }
+}
+
+async function sendNewsletterTest() {
+  const button = elements.adminNewsletterTest;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Enviando...';
+  }
+  setNewsletterStatus('Enviando prueba...');
+
+  try {
+    const response = await fetch('/api/admin/newsletter/test', {
+      method: 'POST',
+      credentials: 'include',
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Error al enviar la prueba');
+    setNewsletterStatus(`Prueba enviada a ${data.to} (${data.items} novedades).`, 'ok');
+  } catch (err) {
+    setNewsletterStatus(err.message || 'Error al enviar la prueba', 'error');
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'Enviar prueba a mi email';
+    }
+  }
 }
 
 function openEditUserModal(userId) {
@@ -3732,6 +3889,9 @@ function switchTab(tabName) {
     loadAdminTabCounts();
     loadProposalPendingCount();
     loadFlyerPendingCount();
+    // Al abrir el panel, cargar el contenido del tab interno activo. Sin esto,
+    // Usuarios quedaba visible pero vacío hasta hacer click en "Usuarios".
+    switchAdminTab(currentAdminTab);
   }
 }
 

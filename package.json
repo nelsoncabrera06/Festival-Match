@@ -21,7 +21,8 @@
     "test:festivals": "node scripts/verify-festivals-roundtrip.js && node scripts/verify-festivals-queries.js && node scripts/verify-rollover-report.js",
     "test:rollover": "node scripts/verify-rollover-report.js",
     "test:dates": "node scripts/verify-date-range.js",
-    "test:storage": "node scripts/verify-flyer-storage.js"
+    "test:storage": "node scripts/verify-flyer-storage.js",
+    "test:newsletter": "node scripts/verify-newsletter.js"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",

@@ -599,7 +599,18 @@ function setupEventListeners() {
     renderFlyerManualFestivalResults(elements.flyerManualFestivalSearch.value || '');
   });
   elements.flyerManualUrlSave?.addEventListener('click', saveManualFlyerUrl);
-  elements.flyerManualUpload?.addEventListener('click', uploadManualFlyer);
+  // Un solo botón: sin archivo abre el picker; con archivo, sube.
+  elements.flyerManualUpload?.addEventListener('click', () => {
+    if (elements.flyerManualFile?.files?.[0]) {
+      uploadManualFlyer();
+    } else {
+      elements.flyerManualFile?.click();
+    }
+  });
+  // Click en el preview cuando hay archivo: cambiar la imagen elegida.
+  elements.flyerManualPreview?.addEventListener('click', () => {
+    if (elements.flyerManualFile?.files?.[0]) elements.flyerManualFile.click();
+  });
   elements.flyerManualExtract?.addEventListener('click', () => {
     if (flyerManualFestivalId) extractLineupFromFlyer(flyerManualFestivalId);
   });
@@ -1130,7 +1141,7 @@ function toggleFlyerManual() {
 function updateFlyerUploadButtonLabel() {
   if (!elements.flyerManualUpload) return;
   const hasFile = Boolean(elements.flyerManualFile?.files?.[0]);
-  elements.flyerManualUpload.textContent = hasFile ? 'Enviar' : 'Subir imagen';
+  elements.flyerManualUpload.textContent = hasFile ? 'Enviar imagen' : 'Elegir imagen';
 }
 
 function renderFlyerManualFestivalResults(query = '') {
@@ -1225,9 +1236,13 @@ function updateFlyerManualPreview() {
     img.dataset.objectUrl = objectUrl;
     img.src = objectUrl;
     img.style.display = 'block';
+    img.classList.add('has-file');
+    img.title = 'Click para cambiar la imagen';
     return;
   }
 
+  img.classList.remove('has-file');
+  img.removeAttribute('title');
   if (img.dataset.objectUrl) {
     URL.revokeObjectURL(img.dataset.objectUrl);
     delete img.dataset.objectUrl;

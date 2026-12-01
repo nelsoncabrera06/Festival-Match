@@ -3567,6 +3567,10 @@ html.route-boot #loading { display: flex !important; }
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
+.edit-flyer-preview.has-file {
+  cursor: pointer;
+}
+
 .edit-flyer-preview-row {
   display: flex;
   align-items: center;

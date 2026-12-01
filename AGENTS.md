@@ -457,9 +457,10 @@ soporte irregular de salida estructurada), aunque sirven para una comparación p
 
 - [x] **Cargar flyer a mano** en Admin → Flyers: panel **colapsable** (click en el título), con
       **buscador de festival** (mismo patrón que "Buscar Festival...", por nombre/ciudad/país) a la
-      izquierda y **URL** a la derecha; **subida de imagen desde la PC** debajo. El botón dice
-      "Subir imagen" y pasa a **"Enviar"** cuando hay un archivo elegido. La URL reusa el
-      `PUT /api/admin/festivals/:id`; el archivo va a Storage.
+      izquierda y **URL** a la derecha; **subida de imagen desde la PC** debajo con un **único
+      botón**: dice "Elegir imagen" (abre el picker nativo, que está oculto) y pasa a
+      **"Enviar imagen"** cuando hay archivo; el preview es clickeable para cambiar la imagen. La
+      URL reusa el `PUT /api/admin/festivals/:id`; el archivo va a Storage.
 - [x] **Subida desde la PC:** `server/supabaseStorage.js` sube a Supabase Storage (bucket
       `festival-flyers`) y guarda la URL pública en `festivals.flyer`. Endpoint
       `POST /api/admin/flyer-upload?festival=<id>` (requireAuth + requireAdmin) con cuerpo binario

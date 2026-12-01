@@ -556,10 +556,8 @@
                 </div>
                 <div class="form-group flyer-manual-file-group">
                   <label for="flyer-manual-file">O subí una imagen (JPG/PNG/WebP, ≤ 5 MB)</label>
-                  <div class="flyer-manual-inline">
-                    <input type="file" id="flyer-manual-file" class="form-input" accept="image/jpeg,image/png,image/webp">
-                    <button type="button" id="flyer-manual-upload" class="btn-primary">Subir imagen</button>
-                  </div>
+                  <input type="file" id="flyer-manual-file" accept="image/jpeg,image/png,image/webp" hidden>
+                  <button type="button" id="flyer-manual-upload" class="btn-primary">Elegir imagen</button>
                 </div>
                 <img id="flyer-manual-preview" class="edit-flyer-preview" alt="Vista previa del flyer" style="display: none;">
                 <p id="flyer-manual-status" class="flyer-manual-status"></p>

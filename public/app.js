@@ -41,6 +41,7 @@ let adminUsersData = []; // Cache de usuarios para admin
 let adminProposalsData = []; // Cache de propuestas de lineup para admin
 let adminFactsData = []; // Cache de propuestas de datos para admin
 let adminFlyerCandidatesData = []; // Cache de candidatas a flyer para admin
+let currentAdminFestivalSearch = ''; // Filtro de la tabla de Festivales del admin
 let flyerManualFestivalId = ''; // Festival elegido en "Cargar flyer a mano"
 let userToDelete = null; // Usuario pendiente de eliminar
 
@@ -289,6 +290,7 @@ function cacheElements() {
   elements.adminFestivalsSection = document.getElementById('admin-festivals-section');
   elements.adminFestivalsTbody = document.getElementById('admin-festivals-tbody');
   elements.adminFestivalsCount = document.getElementById('admin-festivals-count');
+  elements.adminFestivalsSearch = document.getElementById('admin-festivals-search');
   elements.adminFlyersSection = document.getElementById('admin-flyers-section');
   elements.adminFlyers = document.getElementById('admin-flyers');
   elements.adminFlyersPendingBadge = document.getElementById('admin-flyers-pending-badge');
@@ -321,11 +323,15 @@ function cacheElements() {
   elements.editFestivalDates = document.getElementById('edit-festival-dates');
   elements.editFestivalWebsite = document.getElementById('edit-festival-website');
   elements.editFestivalLineupSource = document.getElementById('edit-festival-lineup-source');
-  elements.editFestivalLineupSourcePreview = document.getElementById('edit-festival-lineup-source-preview');
+  elements.editFestivalLineupSourceLink = document.getElementById('edit-festival-lineup-source-link');
   elements.editFestivalStatus = document.getElementById('edit-festival-status');
   elements.editFestivalInstagram = document.getElementById('edit-festival-instagram');
   elements.editFestivalFlyer = document.getElementById('edit-festival-flyer');
   elements.editFestivalFlyerPreview = document.getElementById('edit-festival-flyer-preview');
+  elements.editFestivalFlyerWidth = document.getElementById('edit-festival-flyer-width');
+  elements.editFestivalFlyerWidthValue = document.getElementById('edit-festival-flyer-width-value');
+  elements.editFestivalFlyerWidthDefault = document.getElementById('edit-festival-flyer-width-default');
+  elements.editFestivalExtractFlyer = document.getElementById('edit-festival-extract-flyer');
   elements.editFestivalTickets = document.getElementById('edit-festival-tickets');
 
   // Lineup Rollover Modal (Admin)
@@ -578,6 +584,12 @@ function setupEventListeners() {
   });
   elements.adminFacts?.addEventListener('click', handleAdminFactClick);
 
+  // Admin - buscador de la tabla de Festivales
+  elements.adminFestivalsSearch?.addEventListener('input', (event) => {
+    currentAdminFestivalSearch = event.target.value;
+    renderAdminFestivalsTable();
+  });
+
   // Admin - candidatas a flyer
   elements.adminFlyers?.addEventListener('click', handleFlyerCandidateAction);
   elements.flyerManualUrl?.addEventListener('input', updateFlyerManualPreview);
@@ -607,6 +619,17 @@ function setupEventListeners() {
   elements.editFestivalForm?.addEventListener('submit', saveEditFestival);
   elements.editFestivalLineupSource?.addEventListener('input', updateLineupSourcePreview);
   elements.editFestivalFlyer?.addEventListener('input', updateFlyerPreview);
+  elements.editFestivalFlyerWidth?.addEventListener('input', () => {
+    if (elements.editFestivalFlyerWidthDefault?.checked) {
+      elements.editFestivalFlyerWidthDefault.checked = false;
+    }
+    updateFlyerWidthUI();
+  });
+  elements.editFestivalFlyerWidthDefault?.addEventListener('change', updateFlyerWidthUI);
+  elements.editFestivalExtractFlyer?.addEventListener('click', () => {
+    const festivalId = elements.editFestivalId?.value;
+    if (festivalId) extractLineupFromFlyer(festivalId, elements.editFestivalExtractFlyer);
+  });
   elements.editFestivalModal?.querySelector('.modal-backdrop')?.addEventListener('click', closeEditFestivalModal);
 
   // Lineup Rollover Modal (Admin)
@@ -1853,15 +1876,30 @@ async function loadAdminFestivals() {
 function renderAdminFestivalsTable() {
   if (!elements.adminFestivalsTbody) return;
 
+  const query = normalizeString(currentAdminFestivalSearch);
+  const filtered = query
+    ? adminFestivalsData.filter(f => {
+      const countryInfo = COUNTRY_INFO[f.country] || { name: f.country || '' };
+      const searchable = [f.name, f.location, f.city, f.country, countryInfo.name]
+        .filter(Boolean)
+        .map(normalizeString)
+        .join(' ');
+      return searchable.includes(query);
+    })
+    : adminFestivalsData;
+
   // Actualizar contador
   if (elements.adminFestivalsCount) {
-    elements.adminFestivalsCount.textContent = `${adminFestivalsData.length} festivales`;
+    elements.adminFestivalsCount.textContent = query
+      ? `${filtered.length} de ${adminFestivalsData.length} festivales`
+      : `${adminFestivalsData.length} festivales`;
   }
 
-  if (adminFestivalsData.length === 0) {
+  if (!filtered.length) {
+    const message = adminFestivalsData.length === 0 ? 'No hay festivales' : 'No se encontraron festivales';
     elements.adminFestivalsTbody.innerHTML = `
       <tr>
-        <td colspan="5" class="admin-empty-cell">No hay festivales</td>
+        <td colspan="5" class="admin-empty-cell">${message}</td>
       </tr>
     `;
     return;
@@ -1874,21 +1912,23 @@ function renderAdminFestivalsTable() {
     'hiatus': 'En pausa'
   };
 
-  const html = adminFestivalsData.map(f => {
+  const html = filtered.map(f => {
     const countryInfo = COUNTRY_INFO[f.country] || { name: f.country, flag: '' };
     const statusLabel = statusLabels[f.lineupStatus] || f.lineupStatus;
 
     return `
       <tr data-id="${f.id}">
         <td class="festival-name-cell">
-          <strong>${escapeHtml(f.name)}</strong>
-          ${f.website ? `<a href="${escapeHtml(f.website)}" target="_blank" class="festival-link-icon" title="Sitio web">🔗</a>` : ''}
+          <a class="admin-festival-link" href="/festival/${encodeURIComponent(f.id)}"
+             target="_blank" rel="noopener noreferrer" title="Abrir ficha pública en otra pestaña">
+            <strong>${escapeHtml(f.name)}</strong>
+          </a>
+          ${f.website ? `<a href="${escapeHtml(f.website)}" target="_blank" rel="noopener noreferrer" class="festival-link-icon" title="Sitio web">🔗</a>` : ''}
         </td>
         <td>${countryInfo.flag} ${escapeHtml(f.city)}, ${countryInfo.name}</td>
         <td>${escapeHtml(f.dates || 'TBA')}</td>
         <td><span class="lineup-status-badge ${f.lineupStatus}">${statusLabel}</span></td>
         <td class="actions-cell">
-          ${f.flyer ? `<button class="btn-extract-flyer" onclick="extractLineupFromFlyer('${f.id}')">Extraer flyer</button>` : ''}
           <button class="btn-edit-festival" onclick="openEditFestivalModal('${f.id}')">Editar</button>
           <button class="btn-delete-festival" onclick="deleteFestival('${f.id}')">Eliminar</button>
         </td>
@@ -1919,6 +1959,13 @@ function openEditFestivalModal(festivalId) {
   elements.editFestivalInstagram.value = festival.instagram || '';
   elements.editFestivalFlyer.value = festival.flyer || '';
   updateFlyerPreview();
+  const hasFlyerWidth = festival.flyerWidth !== null && festival.flyerWidth !== undefined;
+  elements.editFestivalFlyerWidth.value = hasFlyerWidth ? festival.flyerWidth : 100;
+  elements.editFestivalFlyerWidthDefault.checked = !hasFlyerWidth;
+  updateFlyerWidthUI();
+  if (elements.editFestivalExtractFlyer) {
+    elements.editFestivalExtractFlyer.style.display = festival.flyer ? 'inline-block' : 'none';
+  }
   elements.editFestivalTickets.value = festival.tickets?.status || '';
 
   // Mostrar modal
@@ -1931,7 +1978,7 @@ function closeEditFestivalModal() {
 }
 
 function updateLineupSourcePreview() {
-  const link = elements.editFestivalLineupSourcePreview;
+  const link = elements.editFestivalLineupSourceLink;
   const value = elements.editFestivalLineupSource?.value.trim();
   if (!link) return;
 
@@ -1939,10 +1986,10 @@ function updateLineupSourcePreview() {
     const url = new URL(value);
     if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Protocolo no permitido');
     link.href = url.toString();
-    link.style.display = 'inline-block';
+    link.classList.add('is-link');
   } catch {
     link.removeAttribute('href');
-    link.style.display = 'none';
+    link.classList.remove('is-link');
   }
 }
 
@@ -1960,6 +2007,14 @@ function updateFlyerPreview() {
     img.removeAttribute('src');
     img.style.display = 'none';
   }
+}
+
+function updateFlyerWidthUI() {
+  const slider = elements.editFestivalFlyerWidth;
+  const checkbox = elements.editFestivalFlyerWidthDefault;
+  const label = elements.editFestivalFlyerWidthValue;
+  if (!slider || !checkbox || !label) return;
+  label.textContent = checkbox.checked ? 'por defecto' : `${slider.value}%`;
 }
 
 async function saveEditFestival(e) {
@@ -1984,6 +2039,9 @@ async function saveEditFestival(e) {
     lineupStatus: elements.editFestivalStatus.value,
     instagram: elements.editFestivalInstagram.value.trim() || null,
     flyer: elements.editFestivalFlyer.value.trim() || null,
+    flyerWidth: elements.editFestivalFlyerWidthDefault.checked
+      ? null
+      : Number(elements.editFestivalFlyerWidth.value),
     // '' = "sin datos" en el select: se manda null para borrar el estado.
     ticketsStatus: elements.editFestivalTickets.value || null
   };
@@ -2048,7 +2106,7 @@ async function deleteFestival(festivalId) {
 
 // Extrae el lineup desde el flyer confirmado (visión). Crea una propuesta
 // `pending`; no publica nada. El admin la revisa en "Propuestas de lineup".
-async function extractLineupFromFlyer(festivalId) {
+async function extractLineupFromFlyer(festivalId, sourceButton = null) {
   const festival = adminFestivalsData.find(f => f.id === festivalId);
   if (!festival) return;
   if (!festival.flyer) {
@@ -2060,7 +2118,7 @@ async function extractLineupFromFlyer(festivalId) {
     return;
   }
 
-  const button = document.querySelector(`button.btn-extract-flyer[onclick*="'${festivalId}'"]`)
+  const button = sourceButton
     || (flyerManualFestivalId === festivalId ? elements.flyerManualExtract : null);
   const originalText = button ? button.textContent : '';
   if (button) {
@@ -2080,8 +2138,13 @@ async function extractLineupFromFlyer(festivalId) {
     }
 
     loadProposalPendingCount();
+    if (button) {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
     const summary = `Propuesta creada: ${data.artistsCount} artistas (${data.lineupStatus}, confianza ${data.confidence ?? '—'}).`;
     if (confirm(`${summary}\n\n¿Ir a "Propuestas de lineup" para revisarla?`)) {
+      closeEditFestivalModal();
       switchAdminTab('proposals');
     }
   } catch (err) {
@@ -4957,6 +5020,11 @@ async function showFestivalDetail(festivalId) {
   // revisar.
   const ticketsBlock = renderFestivalTickets(festival);
 
+  // Tamaño del flyer: null = CSS por defecto; 0 = oculto; 1-100 = max-width %.
+  const flyerWidth = Number.isFinite(Number(festival.flyerWidth)) ? Number(festival.flyerWidth) : null;
+  const showFlyer = Boolean(festival.flyer) && flyerWidth !== 0;
+  const flyerStyle = flyerWidth !== null ? ` style="max-width: ${flyerWidth}%"` : '';
+
   elements.festivalDetailContent.innerHTML = `
     <div class="festival-hero-simple">
       <div class="festival-main-info">
@@ -5013,11 +5081,11 @@ async function showFestivalDetail(festivalId) {
       </div>
     </div>
 
-    ${festival.flyer ? `
+    ${showFlyer ? `
       <div class="festival-footer-flyer">
         <h4>${t('festival.flyer')}</h4>
         <a href="${escapeHtml(festival.flyer)}" target="_blank" rel="noopener noreferrer">
-          <img class="festival-full-flyer" src="${escapeHtml(festival.flyer)}"
+          <img class="festival-full-flyer" src="${escapeHtml(festival.flyer)}"${flyerStyle}
             alt="${escapeHtml(festival.name)} — ${t('festival.flyer')}" loading="lazy"
             onerror="this.closest('.festival-footer-flyer').style.display='none'">
         </a>

@@ -495,6 +495,10 @@
               <span id="admin-festivals-count">0 festivales</span>
               <button type="button" id="admin-lineup-rollover-btn" class="btn-secondary">Rotar festivales vencidos</button>
             </div>
+            <div class="admin-festivals-search">
+              <input type="search" id="admin-festivals-search" class="search-input"
+                placeholder="Buscar festival..." autocomplete="off" aria-label="Buscar festival">
+            </div>
             <div id="admin-festivals-table-container">
               <table class="admin-festivals-table">
                 <thead>
@@ -779,9 +783,8 @@
         </div>
         <div class="form-row">
           <div class="form-group">
-            <label for="edit-festival-lineup-source">Fuente oficial del lineup</label>
+            <a id="edit-festival-lineup-source-link" class="form-label-link" href="#" target="_blank" rel="noopener noreferrer">Fuente oficial del lineup</a>
             <input type="url" id="edit-festival-lineup-source" class="form-input" placeholder="https://...">
-            <a id="edit-festival-lineup-source-preview" href="#" target="_blank" rel="noopener noreferrer" style="display: none;">Abrir fuente en una pestaña nueva ↗</a>
             <small>URL específica donde el festival publica artistas o anuncios oficiales. Se usa para el radar.</small>
           </div>
         </div>
@@ -797,7 +800,25 @@
             <label for="edit-festival-flyer">Flyer (URL del cartel)</label>
             <input type="url" id="edit-festival-flyer" class="form-input" placeholder="https://.../cartel.jpg">
             <small>Flyer oficial de la edición. Vacío = la ficha no muestra nada. Se puede cargar a mano o confirmando una sugerencia en el tab Flyers.</small>
-            <img id="edit-festival-flyer-preview" class="edit-flyer-preview" alt="Vista previa del flyer" style="display: none;">
+            <div class="edit-flyer-preview-row">
+              <img id="edit-festival-flyer-preview" class="edit-flyer-preview" alt="Vista previa del flyer" style="display: none;">
+              <div class="edit-flyer-size">
+                <label for="edit-festival-flyer-width">Tamaño del flyer: <span id="edit-festival-flyer-width-value">100%</span></label>
+                <input type="range" id="edit-festival-flyer-width" class="flyer-size-range"
+                  min="0" max="100" step="5" value="100">
+                <label class="edit-flyer-size-default">
+                  <input type="checkbox" id="edit-festival-flyer-width-default"> Usar tamaño por defecto
+                </label>
+                <small>0% = oculto. Arrastrá el regulador para achicar o agrandar.</small>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Extraer lineup del flyer</label>
+            <button type="button" id="edit-festival-extract-flyer" class="btn-extract-flyer" style="display: none;">Extraer lineup del flyer</button>
+            <small>Manda la imagen del flyer al modelo de visión y crea una propuesta pendiente en "Propuestas de lineup". No publica nada: la revisás y aprobás vos. Tarda ~10 s y cuesta ~USD 0,0005.</small>
           </div>
         </div>
         <div class="form-row">

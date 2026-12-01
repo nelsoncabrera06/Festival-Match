@@ -710,6 +710,19 @@ function registerServer(app) {
       }
     }
 
+    // Ancho del flyer: 0-100 (%) o null = tamaño por defecto.
+    if (Object.prototype.hasOwnProperty.call(updates, 'flyerWidth')) {
+      if (updates.flyerWidth === null || updates.flyerWidth === '') {
+        updates.flyerWidth = null;
+      } else {
+        const width = Number(updates.flyerWidth);
+        if (!Number.isInteger(width) || width < 0 || width > 100) {
+          return res.status(400).json({ error: 'El tamaño del flyer debe ser un entero entre 0 y 100' });
+        }
+        updates.flyerWidth = width;
+      }
+    }
+
     try {
       // El whitelist de campos vive en db.updateFestival (UPDATABLE_FESTIVAL_FIELDS),
       // junto con la query: asi no puede quedar desincronizado con las columnas.

@@ -117,6 +117,14 @@ const check = (cond, msg) => {
   check(db.UPDATABLE_FESTIVAL_FIELDS.flyer === 'flyer',
     'flyer es editable desde el panel admin');
 
+  // flyerWidth (migracion 026): opcional, se omite cuando es NULL.
+  check(!Object.prototype.hasOwnProperty.call(db.rowToFestival(rows[0]), 'flyerWidth'),
+    'flyerWidth NULL: la clave se omite del objeto publico');
+  const withWidth = db.rowToFestival({ ...rows[0], flyer_width: 60 });
+  check(withWidth.flyerWidth === 60, 'flyerWidth presente: se expone como numero');
+  check(db.UPDATABLE_FESTIVAL_FIELDS.flyerWidth === 'flyer_width',
+    'flyerWidth es editable desde el panel admin');
+
   console.log(fail ? `\n${fail} fallas` : '\nTodo OK');
   process.exit(fail ? 1 : 0);
 })();

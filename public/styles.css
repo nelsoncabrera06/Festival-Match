@@ -2694,12 +2694,28 @@ html.route-boot #loading { display: flex !important; }
   margin-bottom: 20px;
 }
 
-.form-group label {
+.form-group label,
+.form-label-link {
   display: block;
   margin-bottom: 8px;
   font-size: 14px;
   font-weight: 500;
   color: var(--text-secondary);
+}
+
+.form-label-link {
+  text-decoration: none;
+  cursor: default;
+}
+
+.form-label-link.is-link {
+  color: var(--spotify-green);
+  cursor: pointer;
+}
+
+.form-label-link.is-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .form-input,
@@ -3134,6 +3150,16 @@ html.route-boot #loading { display: flex !important; }
   font-size: 14px;
 }
 
+.admin-festivals-search {
+  max-width: 420px;
+  margin-bottom: 14px;
+}
+
+.admin-festivals-search .search-input {
+  padding: 10px 14px;
+  font-size: 14px;
+}
+
 #admin-festivals-table-container {
   overflow-x: auto;
 }
@@ -3175,6 +3201,16 @@ html.route-boot #loading { display: flex !important; }
 
 .admin-festivals-table .festival-name-cell strong {
   color: var(--text-primary);
+}
+
+.admin-festivals-table .admin-festival-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.admin-festivals-table .admin-festival-link:hover strong {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .admin-festivals-table .festival-link-icon {
@@ -3508,6 +3544,51 @@ html.route-boot #loading { display: flex !important; }
   margin-top: 8px;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.edit-flyer-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.edit-flyer-preview-row .edit-flyer-preview {
+  margin-top: 0;
+}
+
+.edit-flyer-size {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.edit-flyer-size > label:first-child {
+  margin-bottom: 0;
+}
+
+.flyer-size-range {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.edit-flyer-size-default {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.edit-flyer-size-default input {
+  width: auto;
+  margin: 0;
 }
 
 /* Admin - Propuestas de lineup del radar (paso 15) */

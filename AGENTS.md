@@ -476,6 +476,17 @@ soporte irregular de salida estructurada), aunque sirven para una comparación p
       aprobar.
 - [x] **Limpieza:** el rollover borra el objeto de Storage (best-effort) antes de poner
       `flyer = NULL`; si la URL es externa (NOS Alive), el helper no hace nada.
+- [x] **Tabla de Festivales (30/11/2026):** el nombre es un link a `/festival/<id>` (abre en
+      pestaña nueva); las acciones quedaron en **Editar / Eliminar**. "Extraer flyer" se movió al
+      modal de edición, visible solo si hay flyer, con explicación: manda la imagen al modelo de
+      visión y crea una propuesta **pendiente** en "Propuestas de lineup" (no publica nada).
+- [x] **Tamaño del flyer (migration 026, aplicada 30/11/2026):**
+      `festivals.flyer_width SMALLINT` con CHECK 0-100. `NULL` = CSS por defecto (hasta 800 px),
+      `0` = oculto, `1-100` = `max-width: X%` en la ficha. En el modal se edita con un **slider**
+      al lado del preview + checkbox "Usar tamaño por defecto" (NULL). La ficha lo aplica solo si
+      hay valor. Tests de round-trip cubren que la clave se omite en NULL.
+- [x] **Modal de edición (30/11/2026):** "Fuente oficial del lineup" **es el link** (se actualiza
+      con el input, sin el enlace separado "Abrir fuente en una pestaña nueva").
 - [x] Tests `npm run test:storage` (URL/key, tipos, path, subida, bucket privado/inexistente,
       validaciones y borrado). Pasan todos los demás.
 - [x] **Config local verificada (30/11/2026):** bucket `festival-flyers` público y

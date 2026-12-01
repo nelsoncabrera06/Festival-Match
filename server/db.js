@@ -221,6 +221,9 @@ async function initDatabase() {
   // Flyer confirmado por el admin (migrations/025_festival_flyer.sql). NULL = la
   // ficha no muestra cartel. No es galería a propósito.
   await pool.query('ALTER TABLE festivals ADD COLUMN IF NOT EXISTS flyer TEXT');
+  // Ancho del flyer en % (migrations/026): NULL = CSS por defecto, 0 = oculto.
+  await pool.query(`ALTER TABLE festivals ADD COLUMN IF NOT EXISTS flyer_width SMALLINT
+    CHECK (flyer_width IS NULL OR (flyer_width >= 0 AND flyer_width <= 100))`);
 
   // Estado operativo del radar de lineups (migrations/017_festival_source_checks.sql).
   // Es una tabla companion: no se expone en rowToFestival() ni en el endpoint
@@ -687,6 +690,12 @@ function rowToFestival(row) {
   // mismo contrato público y la ficha no renderice nada.
   if (row.flyer) festival.flyer = row.flyer;
 
+  // Ancho del flyer (migracion 026). Opcional: se omite cuando es NULL para no
+  // cambiar el contrato de los festivales sin setting.
+  if (row.flyer_width !== null && row.flyer_width !== undefined) {
+    festival.flyerWidth = Number(row.flyer_width);
+  }
+
   festival.lineupStatus = row.lineup_status;
   festival.lineup = row.lineup;
 
@@ -711,7 +720,7 @@ const FESTIVAL_COLUMNS = `
   id, name, city, location, country, dates, website,
   image, description, lineup_status, lineup, note,
   instagram,
-  flyer,
+  flyer, flyer_width,
   tickets_status, tickets_on_sale_at::text AS tickets_on_sale_at, tickets_updated_at,
   sort_order
 `;
@@ -807,6 +816,7 @@ const UPDATABLE_FESTIVAL_FIELDS = {
   lineupSourceUrl: 'lineup_source_url',
   instagram: 'instagram',
   flyer: 'flyer',
+  flyerWidth: 'flyer_width',
   image: 'image',
   description: 'description',
   lineupStatus: 'lineup_status',

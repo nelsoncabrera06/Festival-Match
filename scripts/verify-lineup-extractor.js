@@ -10,8 +10,8 @@ const {
   DEFAULT_MODEL, EXTRACTION_SCHEMA_VERSION, LINEUP_STATUSES, MAX_ARTISTS,
   OPENROUTER_URL, TICKET_STATUSES, buildFlyerPrompt, buildPrompt, buildProposalRecord,
   cleanArtistName, estimateCost, extractFromFlyer, flyerSeenHash, isValidIsoDate,
-  normalizeFlyerDatesText, parseCompletion, proposalJsonSchema, requestProposal,
-  targetYearOf, validateExtraction,
+  isUnchangedProposal, normalizeFlyerDatesText, parseCompletion, proposalJsonSchema,
+  requestProposal, targetYearOf, validateExtraction,
 } = require('../server/lineupExtractor');
 const {
   extractOne, markObservationProcessed, parseArgs, renderMarkdown, saveProposal,
@@ -179,6 +179,53 @@ async function main() {
   });
   assert.strictEqual(emptyConfirmed.ok, false);
   assert.match(emptyConfirmed.errors.join(' '), /sin artistas/);
+
+  // ---------- propuesta sin cambios ----------
+  // El caso EDC: la página cambió solo un banner, el lineup/estado/fechas y
+  // entradas son idénticos al catálogo. No se debe crear una propuesta.
+  const EDC = {
+    ...FESTIVAL, id: 'edc-las-vegas', dates: '14-16 & 21-23 Mayo 2027',
+    startsOn: '2027-05-14', endsOn: '2027-05-23',
+    lineupStatus: 'unannounced', lineup: [], ticketsStatus: 'on_sale',
+  };
+  const edcProposal = {
+    lineupStatus: 'unannounced', artists: [], datesText: 'May 14-16 & 21-23, 2027',
+    lineupAnnouncement: { announcedAt: null, quote: null },
+    tickets: { status: 'on_sale', onSaleAt: null },
+    editionMatchesTarget: true,
+  };
+  assert.strictEqual(isUnchangedProposal(edcProposal, EDC), true);
+
+  // Sin texto de fechas no hay cambio de fechas que publicar.
+  assert.strictEqual(isUnchangedProposal({ ...edcProposal, datesText: null }, EDC), true);
+  // Un cambio real en cualquiera de los campos corta la supresión.
+  assert.strictEqual(isUnchangedProposal({ ...edcProposal, lineupStatus: 'partial' }, EDC), false);
+  assert.strictEqual(isUnchangedProposal({ ...edcProposal, artists: [{ name: 'Bad Gyal' }] }, EDC), false);
+  assert.strictEqual(isUnchangedProposal({ ...edcProposal, datesText: 'May 15-16 & 21-23, 2027' }, EDC), false);
+  assert.strictEqual(isUnchangedProposal({ ...edcProposal, datesText: 'Fecha por anunciar' }, EDC), false);
+  assert.strictEqual(isUnchangedProposal({ ...edcProposal, tickets: { status: 'sold_out', onSaleAt: null } }, EDC), false);
+  assert.strictEqual(isUnchangedProposal({ ...edcProposal, lineupAnnouncement: { announcedAt: '2026-12-01', quote: null } }, EDC), false);
+  assert.strictEqual(isUnchangedProposal({ ...edcProposal, editionMatchesTarget: false }, EDC), false);
+
+  // `not_mentioned` nunca pisa el catálogo, así que no es un cambio.
+  assert.strictEqual(isUnchangedProposal({
+    ...edcProposal, tickets: { status: 'not_mentioned', onSaleAt: null },
+  }, EDC), true);
+
+  // Mismo lineup en distinto orden: no es un cambio.
+  const withArtists = {
+    ...FESTIVAL, lineup: ['Bad Gyal', 'Rosalía'], lineupStatus: 'partial', ticketsStatus: null,
+  };
+  assert.strictEqual(isUnchangedProposal({
+    ...edcProposal, lineupStatus: 'partial', datesText: '11-13 junio 2027',
+    artists: [{ name: 'Rosalía' }, { name: 'Bad Gyal' }],
+    tickets: { status: 'not_mentioned', onSaleAt: null },
+  }, withArtists), true);
+  assert.strictEqual(isUnchangedProposal({
+    ...edcProposal, lineupStatus: 'partial', datesText: '11-13 junio 2027',
+    artists: [{ name: 'Rosalía' }],
+    tickets: { status: 'not_mentioned', onSaleAt: null },
+  }, withArtists), false);
 
   // Un "unannounced" vacío y con evidencia sí es válido: es el caso
   // "todavía no hay lineup, se anuncia el 5 de noviembre".
@@ -351,6 +398,22 @@ async function main() {
   assert.strictEqual(okRun.record.extractionError, null);
   assert.strictEqual(okRun.record.schemaVersion, EXTRACTION_SCHEMA_VERSION);
   assert.ok(okRun.usage.costUsd > 0);
+  assert.strictEqual(okRun.unchanged, false);
+
+  // La misma extracción pero sin artistas y con el mismo estado/fechas que el
+  // catálogo: el CLI no debe guardarla como propuesta.
+  const unchangedRun = await extractOne({ festival: FESTIVAL, observation: OBSERVATION }, {
+    apiKey: 'k', model: DEFAULT_MODEL,
+    fetchImpl: fakeFetch(completion(JSON.stringify(validExtraction({
+      lineup_status: 'unannounced',
+      artists: [],
+      dates_text: '11-13 junio 2027',
+      evidence: [],
+      uncertainty: [],
+    })))),
+  });
+  assert.strictEqual(unchangedRun.ok, true);
+  assert.strictEqual(unchangedRun.unchanged, true);
 
   const skipped = await extractOne({ festival: FESTIVAL, observation: { ...OBSERVATION, excerpt: '  ' } }, {
     apiKey: 'k', fetchImpl,
@@ -437,7 +500,7 @@ async function main() {
     schemaVersion: EXTRACTION_SCHEMA_VERSION,
     summary: {
       pending: 1, analyzed: 1, valid: 1, failed: 0, skipped: 0, artists: 3,
-      created: 1, updated: 0, pendingTotal: 1,
+      created: 1, updated: 0, pendingTotal: 1, unchanged: 0,
       promptTokens: 1200, completionTokens: 400, costUsd: 0.000207,
     },
     results: [{
@@ -458,6 +521,32 @@ async function main() {
   assert.match(markdown, /Ninguna propuesta se guardó|Dry run: no se escribió nada en la base/);
   assert.match(markdown, /consumió tokens/);
   assert.ok(!markdown.includes('clave-de-prueba'));
+
+  // Reporte de una corrida donde lo único que cambió fue la página: se consume
+  // la observación, no hay propuesta y el reporte lo dice explícitamente.
+  const unchangedReport = renderMarkdown({
+    mode: 'apply', generatedAt: '2026-11-08T12:30:00.000Z', model: DEFAULT_MODEL,
+    schemaVersion: EXTRACTION_SCHEMA_VERSION,
+    summary: {
+      pending: 1, analyzed: 1, valid: 0, failed: 0, skipped: 0, artists: 0,
+      created: 0, updated: 0, pendingTotal: 0, unchanged: 1,
+      promptTokens: 1000, completionTokens: 300, costUsd: 0.000156,
+    },
+    results: [{
+      festivalId: 'edc-las-vegas', name: 'EDC Las Vegas',
+      sourceUrl: 'https://lasvegas.electricdaisycarnival.com', ok: true, unchanged: true,
+      status: 'unannounced', artistsCount: 0, artistSample: [], confidence: 0.78,
+      datesText: 'May 14-16 & 21-23, 2027', lineupAnnouncementAt: null,
+      ticketsStatus: 'on_sale', ticketsOnSaleAt: null, pageEditionYear: 2027,
+      editionMatchesTarget: true, evidence: [], uncertainty: [], errors: [],
+      warnings: ['Sin cambios respecto del catálogo: no se creó propuesta.'],
+      usage: null, model: DEFAULT_MODEL,
+    }],
+  });
+  assert.match(unchangedReport, /Sin cambios \(no se creó propuesta\):\*\* 1/);
+  assert.match(unchangedReport, /\| EDC Las Vegas \(edc-las-vegas\) \| unannounced \| 0 \| 0\.78 \| — \| on_sale \| 2027 \| sin cambios \|/);
+  assert.match(unchangedReport, /el lineup, las fechas y las entradas son los mismos que el catálogo/);
+  assert.match(unchangedReport, /Sin cambios respecto del catálogo: no se creó propuesta\./);
 
   const emptyReport = renderMarkdown({
     mode: 'apply', generatedAt: '2026-11-08T12:30:00.000Z', model: DEFAULT_MODEL,

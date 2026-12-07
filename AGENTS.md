@@ -3,6 +3,32 @@
 Instrucciones persistentes para cualquier sesión de AI (o persona) que trabaje en este repo.
 **Actualizar el checklist de migración al avanzar.** Es la única fuente de verdad del estado del proyecto.
 
+### Radar de lineups — propuestas sin cambios (07/12/2026)
+
+- [x] **Bug de fechas corregido:** `server/dateRange.js` ahora interpreta dos fines de semana
+      con el mes primero, `May 14-16 & 21-23, 2027` (formato de EDC Las Vegas). Antes devolvía
+      `null` y el panel mostraba "(no se pudo interpretar automáticamente)" para una fecha
+      idéntica a la del catálogo (`14-16 & 21-23 Mayo 2027`). `datesChanged` pasa a `false` y el
+      panel ya no ofrece actualizar fechas. Casos nuevos en `npm run test:dates`.
+- [x] **No se crean propuestas que no cambian nada.** `isUnchangedProposal()` en
+      `server/lineupExtractor.js` compara la extracción contra el catálogo: estado del lineup,
+      artistas (sin importar orden ni acentos), fechas interpretadas, entradas (ignora
+      `not_mentioned`) y aviso de anuncio. Si todo es igual, el CLI no inserta en
+      `lineup_proposals`, marca la observación como procesada y lo reporta como "sin cambios".
+      Aplica a `lineup-extract.js` y al botón "Extraer flyer" (la API responde `unchanged: true`
+      y el panel avisa; no se crea propuesta).
+- [x] **Por qué:** un cambio de marketing (banner de Black Friday → "PASSES ON SALE NOW!") cambia
+      el hash del texto visible y generaba una propuesta idéntica al catálogo. El caso real fue
+      EDC Las Vegas (propuesta 29, rechazada): `unannounced`/0 artistas, mismas fechas y
+      `on_sale` ya publicado el 30/11.
+- [x] **Límite asumido:** la incertidumbre del modelo no bloquea la supresión. Si la grilla
+      estuviera solo en una imagen, las candidatas a flyer se siguen guardando y reportando por
+      su propio canal. Fechas sin interpretar, edición distinta o un aviso de anuncio sí fuerzan
+      la propuesta.
+- [x] Tests: `npm run test:extract` cubre la comparación, la omisión de guardado y el reporte
+      "sin cambios". `test:dates`, `test:approval`, `test:sweep`, `test:radar`, `test:facts` y
+      `test:rollover` siguen pasando.
+
 ### Radar de lineups (07/11/2026) — Fases 1 y 2 cerradas
 
 - [x] Fechas estructuradas (`starts_on` / `ends_on` DATE) agregadas a `festivals` con la migración

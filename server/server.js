@@ -894,6 +894,20 @@ function registerServer(app) {
         });
       }
 
+      // Si el flyer ya coincide con el catálogo no hay nada que revisar. Se
+      // evita crear una propuesta vacía que solo agregaría ruido al panel.
+      if (result.unchanged) {
+        return res.json({
+          success: true,
+          unchanged: true,
+          artistsCount: result.proposal.artists.length,
+          lineupStatus: result.proposal.lineupStatus,
+          confidence: result.proposal.confidence,
+          usage: result.usage,
+          warnings: result.warnings,
+        });
+      }
+
       const saved = await db.createLineupProposal(result.record);
       if (!saved) {
         const existing = await db.getLineupProposalByHash(result.record.festivalId, result.record.seenHash);

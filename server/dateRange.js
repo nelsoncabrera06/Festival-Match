@@ -156,16 +156,35 @@ function construir(anioInicio, mesInicio, diaInicio, anioFin, mesFin, diaFin) {
 // "2-4 & 9-11 Octubre 2026" / "17-19 & 24-26 Julio 2026": dos fines de semana
 // del mismo mes. Para el rollover alcanza con el primer dia del primero y el
 // ultimo del ultimo: si el festival termino el 11, termino el 11.
+//
+// Tambien se acepta el orden de EE. UU. ("May 14-16 & 21-23, 2027"), que es
+// como EDC Las Vegas publica sus dos fines de semana. Antes este formato caia
+// en null y el panel mostraba "no se pudo interpretar" para una fecha que era
+// identica a la del catalogo.
 function parseDosTramos(texto) {
-  const mesAnio = texto.match(/([a-z]+)\s+(\d{4})\s*$/);
-  if (!mesAnio) return sinFecha();
+  let mes;
+  let anio;
+  let cuerpo;
 
-  const mes = MESES[mesAnio[1]];
-  const anio = Number(mesAnio[2]);
-  if (mes === undefined) return sinFecha();
+  // Mes primero: "may 14-16 & 21-23, 2027".
+  const conMesPrimero = texto.match(/^([a-z]+)\s+(.+?)\s*,?\s*(\d{4})\s*$/);
+  // Mes al final: "2-4 & 9-11 octubre 2026".
+  const conMesAlFinal = texto.match(/^(.+?)\s+([a-z]+)\s*,?\s*(\d{4})\s*$/);
+
+  if (conMesPrimero && MESES[conMesPrimero[1]] !== undefined) {
+    mes = MESES[conMesPrimero[1]];
+    anio = Number(conMesPrimero[3]);
+    cuerpo = conMesPrimero[2];
+  } else if (conMesAlFinal && MESES[conMesAlFinal[2]] !== undefined) {
+    mes = MESES[conMesAlFinal[2]];
+    anio = Number(conMesAlFinal[3]);
+    cuerpo = conMesAlFinal[1];
+  } else {
+    return sinFecha();
+  }
 
   const dias = [];
-  for (const parte of texto.split('&')) {
+  for (const parte of cuerpo.split('&')) {
     const rango = parte.match(new RegExp(`(\\d{1,2})\\s*${GUION}\\s*(\\d{1,2})`));
     if (rango) {
       dias.push(Number(rango[1]), Number(rango[2]));

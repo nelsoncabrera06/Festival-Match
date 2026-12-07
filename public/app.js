@@ -2172,6 +2172,15 @@ async function extractLineupFromFlyer(festivalId, sourceButton = null) {
       throw new Error(data.error || 'Error al extraer el lineup del flyer');
     }
 
+    if (data.unchanged) {
+      if (button) {
+        button.disabled = false;
+        button.textContent = originalText;
+      }
+      alert('El flyer no cambia nada respecto del catálogo: mismo lineup, fechas y entradas. No se creó una propuesta.');
+      return;
+    }
+
     loadProposalPendingCount();
     if (button) {
       button.disabled = false;

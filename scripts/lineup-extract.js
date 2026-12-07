@@ -18,7 +18,7 @@ const { formatDate, formatDateTime } = require('./lineup-sweep');
 const {
   DEFAULT_MAX_COMPLETION_TOKENS, DEFAULT_MODEL, EXTRACTION_SCHEMA_VERSION,
   MIN_CONFIDENCE_FOR_REVIEW, buildPrompt, buildProposalRecord, estimateCost,
-  requestProposal, validateExtraction,
+  isUnchangedProposal, requestProposal, validateExtraction,
 } = require('../server/lineupExtractor');
 
 const USAGE = `Uso: node scripts/lineup-extract.js [opciones]
@@ -112,6 +112,8 @@ function mapObservationRow(row) {
       lineupStatus: row.lineup_status,
       startsOn: row.starts_on,
       endsOn: row.ends_on,
+      ticketsStatus: row.tickets_status ?? null,
+      ticketsOnSaleAt: row.tickets_on_sale_at ?? null,
     },
   };
 }
@@ -125,7 +127,7 @@ async function loadPendingObservations(client, options) {
       `SELECT o.id, o.festival_id, o.source_url, o.seen_hash, o.hash_version,
               o.title, o.excerpt, o.detected_at,
               f.name, f.city, f.country, f.dates, f.lineup, f.lineup_status,
-              f.starts_on, f.ends_on
+              f.starts_on, f.ends_on, f.tickets_status, f.tickets_on_sale_at
          FROM public.lineup_source_observations o
          JOIN public.festivals f ON f.id = o.festival_id
         WHERE o.processed_at IS NULL
@@ -171,6 +173,7 @@ async function extractOne({ festival, observation }, { apiKey, model, fetchImpl 
     return {
       ok: validation.ok,
       skipped: false,
+      unchanged: validation.ok ? isUnchangedProposal(validation.proposal, festival) : false,
       record,
       proposal: validation.proposal,
       errors: validation.errors,
@@ -260,6 +263,7 @@ function renderMarkdown(report) {
     `- **Propuestas válidas:** ${summary.valid}`,
     `- **Propuestas nuevas:** ${summary.created ?? 0}`,
     `- **Propuestas actualizadas:** ${summary.updated ?? 0}`,
+    `- **Sin cambios (no se creó propuesta):** ${summary.unchanged ?? 0}`,
     `- **Pendientes en total:** ${summary.pendingTotal ?? 'sin datos'}`,
     `- **Con error de extracción:** ${summary.failed}`,
     `- **Omitidas:** ${summary.skipped}`,
@@ -281,13 +285,17 @@ function renderMarkdown(report) {
         ? '—'
         : row.editionMatchesTarget === false ? `${row.pageEditionYear} ⚠` : String(row.pageEditionYear);
       const confidence = row.confidence === null ? '—' : row.confidence.toFixed(2);
-      lines.push(`| ${escapeCell(row.name)} (${escapeCell(row.festivalId)}) | ${row.status || '—'} | ${row.artistsCount} | ${confidence} | ${announcement} | ${row.ticketsStatus || '—'} | ${edition} | ${row.ok ? 'ok' : 'error'} |`);
+      const rowStatus = row.unchanged ? 'sin cambios' : (row.ok ? 'ok' : 'error');
+      lines.push(`| ${escapeCell(row.name)} (${escapeCell(row.festivalId)}) | ${row.status || '—'} | ${row.artistsCount} | ${confidence} | ${announcement} | ${row.ticketsStatus || '—'} | ${edition} | ${rowStatus} |`);
     }
 
     lines.push('', '## Detalle', '');
     for (const row of report.results) {
       lines.push(`### ${row.name} (${row.festivalId})`, '');
       lines.push(`- **Fuente:** ${row.sourceUrl}`);
+      if (row.unchanged) {
+        lines.push('- **Sin cambios:** el lineup, las fechas y las entradas son los mismos que el catálogo. No se creó propuesta.');
+      }
       if (!row.ok) {
         lines.push(`- **Error:** ${row.errors.join(' ') || 'desconocido'}`);
         lines.push('');
@@ -368,6 +376,7 @@ async function main(argv = process.argv.slice(2)) {
       created: 0,
       updated: 0,
       pendingTotal: null,
+      unchanged: 0,
       promptTokens: 0,
       completionTokens: 0,
       costUsd: null,
@@ -390,6 +399,50 @@ async function main(argv = process.argv.slice(2)) {
         summary.completionTokens += result.usage.completionTokens;
         summary.costUsd = (summary.costUsd || 0) + result.usage.costUsd;
       }
+
+      // Propuesta idéntica al catálogo: la página cambió (por ejemplo un banner)
+      // pero no hay nada que publicar. Se consume la observación para no volver
+      // a gastar tokens y no se crea ruido en el panel de revisión.
+      if (result.ok && result.unchanged) {
+        summary.unchanged += 1;
+        result.warnings.push('Sin cambios respecto del catálogo: no se creó propuesta.');
+        if (options.apply) {
+          try {
+            await markObservationProcessed(client, item.observation);
+          } catch (error) {
+            saveErrors += 1;
+            result.errors.push(`No se pudo marcar la observación: ${error.message}`);
+          }
+        }
+        results.push({
+          festivalId: item.festival.id,
+          name: item.festival.name,
+          sourceUrl: item.observation.sourceUrl,
+          ok: true,
+          unchanged: true,
+          proposalId: null,
+          created: false,
+          updated: false,
+          status: result.proposal.lineupStatus,
+          artistsCount: result.proposal.artists.length,
+          artistSample: result.proposal.artists.slice(0, 8).map((artist) => artist.name),
+          confidence: result.proposal.confidence,
+          datesText: result.proposal.datesText,
+          lineupAnnouncementAt: result.proposal.lineupAnnouncement.announcedAt,
+          ticketsStatus: result.proposal.tickets.status,
+          ticketsOnSaleAt: result.proposal.tickets.onSaleAt,
+          pageEditionYear: result.proposal.pageEditionYear,
+          editionMatchesTarget: result.proposal.editionMatchesTarget,
+          evidence: result.proposal.evidence,
+          uncertainty: result.proposal.uncertainty,
+          errors: result.errors,
+          warnings: result.warnings,
+          usage: result.usage,
+          model: result.model,
+        });
+        continue;
+      }
+
       if (result.ok) {
         summary.valid += 1;
         summary.artists += result.proposal.artists.length;
@@ -424,6 +477,7 @@ async function main(argv = process.argv.slice(2)) {
         name: item.festival.name,
         sourceUrl: item.observation.sourceUrl,
         ok: result.ok,
+        unchanged: false,
         proposalId: result.saved?.id || null,
         created: Boolean(result.saved?.inserted),
         updated: Boolean(result.saved?.written && !result.saved?.inserted),
@@ -486,14 +540,14 @@ async function main(argv = process.argv.slice(2)) {
       try {
         fs.appendFileSync(
           process.env.GITHUB_OUTPUT,
-          `created=${summary.created}\nupdated=${summary.updated}\nfailed=${summary.failed}\npending=${summary.pendingTotal ?? ''}\nhas_new_proposals=${summary.created > 0}\n`
+          `created=${summary.created}\nupdated=${summary.updated}\nfailed=${summary.failed}\nunchanged=${summary.unchanged}\npending=${summary.pendingTotal ?? ''}\nhas_new_proposals=${summary.created > 0}\n`
         );
       } catch (err) {
         console.error(`No se pudo escribir en GITHUB_OUTPUT: ${err.message}`);
       }
     }
     if (saveErrors) console.error(`Atención: ${saveErrors} escrituras fallaron.`);
-    if (summary.analyzed > 0 && summary.valid === 0) return 1;
+    if (summary.analyzed > 0 && summary.valid === 0 && summary.unchanged === 0) return 1;
     return 0;
   } catch (error) {
     console.error(`No se pudo ejecutar el extractor: ${error.message}`);

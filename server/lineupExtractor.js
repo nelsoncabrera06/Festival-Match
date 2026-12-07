@@ -18,6 +18,7 @@
 const crypto = require('crypto');
 
 const { MAX_EXCERPT_CHARS, normalizeForMatch } = require('./lineupHtml');
+const { parseDateRange } = require('./dateRange');
 
 const EXTRACTION_SCHEMA_VERSION = 1;
 const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
@@ -303,6 +304,8 @@ async function extractFromFlyer({
     ok: validation.ok,
     record,
     proposal: validation.proposal,
+    // Un flyer ya aprobado no debería generar otra propuesta si no cambió nada.
+    unchanged: validation.ok ? isUnchangedProposal(validation.proposal, festival) : false,
     errors: validation.errors,
     warnings,
     usage,
@@ -493,6 +496,98 @@ function validateExtraction(raw, { festival = {}, observation = {} } = {}) {
   };
 }
 
+// Compara una extracción válida contra el catálogo y responde si no hay nada
+// nuevo que publicar (lineup, fechas, entradas y anuncio). El workflow la usa
+// para consumir la observación sin crear una propuesta cuando un cambio de la
+// página fue solo marketing (por ejemplo un banner de Black Friday). El panel
+// admin no se toca: si el extractor no crea propuesta, no hay nada que revisar.
+//
+// Es deliberadamente conservadora: ante cualquier dato que no se pueda comparar
+// (fechas sin interpretar, edición distinta, aviso de anuncio) devuelve `false`
+// y la propuesta se crea. La incertidumbre del modelo no bloquea la supresión:
+// si el lineup, las fechas y las entradas son iguales, no hay nada que publicar.
+// El caso "la grilla podría estar en una imagen" sigue cubierto por las
+// candidatas a flyer, que se guardan aparte.
+function normalizeArtistKeys(names) {
+  const keys = new Set();
+  for (const entry of Array.isArray(names) ? names : []) {
+    const raw = typeof entry === 'string' ? entry : entry && entry.name;
+    const key = normalizeForMatch(cleanArtistName(raw));
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
+function sameArtistSet(proposalArtists, catalogLineup) {
+  const proposed = normalizeArtistKeys(proposalArtists);
+  const current = normalizeArtistKeys(catalogLineup);
+  if (proposed.size !== current.size) return false;
+  for (const key of proposed) {
+    if (!current.has(key)) return false;
+  }
+  return true;
+}
+
+function toIsoDay(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    // pg devuelve DATE como Date a medianoche local. Usar los componentes
+    // locales evita correr el día en zonas horarias positivas (UTC+).
+    const mm = String(value.getMonth() + 1).padStart(2, '0');
+    const dd = String(value.getDate()).padStart(2, '0');
+    return `${value.getFullYear()}-${mm}-${dd}`;
+  }
+  const text = String(value);
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : null;
+}
+
+function isUnchangedProposal(proposal, festival = {}) {
+  if (!proposal || typeof proposal !== 'object') return false;
+  // Una página de otra edición siempre se muestra: el admin tiene que verla.
+  if (proposal.editionMatchesTarget === false) return false;
+
+  const catalogStatus = festival.lineupStatus ?? festival.lineup_status ?? null;
+  if ((proposal.lineupStatus ?? null) !== catalogStatus) return false;
+
+  const catalogLineup = Array.isArray(festival.lineup) ? festival.lineup : [];
+  if (!sameArtistSet(proposal.artists, catalogLineup)) return false;
+
+  // Si la propuesta trae texto de fechas, tiene que interpretarse igual que el
+  // catálogo. Sin texto de fechas no hay cambio que publicar.
+  if (proposal.datesText) {
+    const proposed = parseDateRange(proposal.datesText);
+    const catalog = parseDateRange(festival.dates || '');
+    const catalogStarts = toIsoDay(festival.startsOn ?? festival.starts_on) || catalog.startsOn;
+    const catalogEnds = toIsoDay(festival.endsOn ?? festival.ends_on) || catalog.endsOn;
+    if (!proposed.startsOn || !proposed.endsOn || !catalogStarts || !catalogEnds) return false;
+    if (proposed.startsOn !== catalogStarts || proposed.endsOn !== catalogEnds) return false;
+  }
+
+  // `not_mentioned` (o la ausencia de dato) nunca pisa el catálogo (ver
+  // approveLineupProposal), así que tampoco cuenta como cambio.
+  const proposedTickets = proposal.tickets || {};
+  const proposedStatus = proposedTickets.status || null;
+  const hasTicketInfo = Boolean(proposedStatus) && proposedStatus !== 'not_mentioned';
+  const catalogTickets = festival.tickets && typeof festival.tickets === 'object'
+    ? festival.tickets.status
+    : (festival.ticketsStatus ?? festival.tickets_status ?? null);
+  if (hasTicketInfo && proposedStatus !== (catalogTickets || null)) return false;
+
+  if (hasTicketInfo && proposedTickets.onSaleAt) {
+    const catalogOnSaleAt = festival.tickets && typeof festival.tickets === 'object'
+      ? festival.tickets.onSaleAt
+      : (festival.ticketsOnSaleAt ?? festival.tickets_on_sale_at ?? null);
+    if (toIsoDay(proposedTickets.onSaleAt) !== toIsoDay(catalogOnSaleAt)) return false;
+  }
+
+  // Un aviso de fecha de anuncio es información nueva para el admin.
+  const announcement = proposal.lineupAnnouncement || {};
+  if (announcement.announcedAt || announcement.quote) return false;
+
+  return true;
+}
+
 function estimateCost(usage) {
   if (!usage) return null;
   const prompt = Number(usage.prompt_tokens) || 0;
@@ -643,6 +738,7 @@ module.exports = {
   extractFromFlyer,
   flyerSeenHash,
   isValidIsoDate,
+  isUnchangedProposal,
   normalizeFlyerDatesText,
   parseCompletion,
   proposalJsonSchema,

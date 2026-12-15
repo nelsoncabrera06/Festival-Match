@@ -520,6 +520,7 @@ soporte irregular de salida estructurada), aunque sirven para una comparación p
       `SUPABASE_SERVICE_ROLE_KEY` (`sb_secret_...`) en `.env`. Prueba real: subida de un PNG 1x1,
       GET público 200 `image/png`, borrado y listado del bucket en 0 objetos. `SUPABASE_URL` se
       derivó bien (`https://ujtkurimrtonnqeizucr.supabase.co`).
+- [x] **No sugerir flyers si el festival ya tiene uno (15/12/2026):** el barrido lee `festivals.flyer` y no extrae candidatas cuando ya hay un flyer confirmado (ni siquiera consulta las imágenes). `saveFlyerCandidates` revalida en la base antes de insertar. Cargar un flyer a mano descarta las candidatas sugeridas del festival; el listado admin y el reporte semanal también filtran sugeridas de festivales con flyer. Se descartaron las 3 candidatas viejas de NOS Alive (ids 7-9).
 - [ ] **Falta en Vercel:** agregar `SUPABASE_SERVICE_ROLE_KEY` a Environment Variables (Production).
       `SUPABASE_URL` es opcional (se deriva de `DATABASE_URL`).
 

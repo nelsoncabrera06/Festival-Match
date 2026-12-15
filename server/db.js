@@ -1000,6 +1000,21 @@ async function updateFestival(id, updates) {
     values
   );
 
+  // Si el admin carga o cambia el flyer a mano, las sugerencias pendientes de
+  // ese festival ya no tienen sentido: se descartan para no dejar ruido.
+  if (result.rows[0] && typeof updates.flyer === 'string' && updates.flyer.trim()) {
+    try {
+      await pool.query(
+        `UPDATE public.festival_flyer_candidates
+            SET status = 'dismissed', last_seen_at = NOW()
+          WHERE festival_id = $1 AND status = 'suggested'`,
+        [id]
+      );
+    } catch (error) {
+      if (error.code !== '42P01') throw error;
+    }
+  }
+
   return result.rows[0] ? rowToFestival(result.rows[0]) : null;
 }
 
@@ -1503,6 +1518,7 @@ async function getFlyerCandidates(status = 'suggested') {
        FROM public.festival_flyer_candidates c
        JOIN public.festivals f ON f.id = c.festival_id
       WHERE ($1::text IS NULL OR c.status = $1)
+        AND (c.status <> 'suggested' OR f.flyer IS NULL OR BTRIM(f.flyer) = '')
       ORDER BY f.name ASC, c.score DESC, c.id ASC
       LIMIT 300`,
     [status || null]

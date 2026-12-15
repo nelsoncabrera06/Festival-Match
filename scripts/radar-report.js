@@ -165,6 +165,7 @@ async function loadProposalState(client) {
            FROM public.festival_flyer_candidates c
            JOIN public.festivals f ON f.id = c.festival_id
           WHERE c.status = 'suggested'
+            AND (f.flyer IS NULL OR BTRIM(f.flyer) = '')
           ORDER BY f.name ASC, c.score DESC, c.id ASC
           LIMIT 50`
       );

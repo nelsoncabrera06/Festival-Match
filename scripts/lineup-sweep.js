@@ -94,6 +94,7 @@ function mapSourceRow(row) {
     name: row.name,
     lineupSourceUrl: row.lineup_source_url,
     lineup: row.lineup,
+    flyer: row.flyer || null,
     dates: row.dates,
     startsOn: row.starts_on,
     endsOn: row.ends_on,
@@ -118,7 +119,7 @@ async function loadSources(client, options) {
   const params = [options.festival, options.limit];
   try {
     const rows = await readOnlyRows(client,
-      `SELECT f.id, f.name, f.lineup_source_url, f.lineup,
+      `SELECT f.id, f.name, f.lineup_source_url, f.lineup, f.flyer,
               f.dates, f.starts_on, f.ends_on, f.lineup_status,
               c.next_check_at, c.last_seen_hash, c.etag, c.last_modified,
               c.last_checked_at, c.last_http_status, c.last_error, c.consecutive_failures,
@@ -135,7 +136,7 @@ async function loadSources(client, options) {
     if (error.code !== '42P01' && error.code !== '42703') throw error;
     console.error('Aviso: falta el esquema de estado (migrations/017 y 018). Se barre sin estado persistido ni observaciones.');
     const rows = await readOnlyRows(client,
-      `SELECT f.id, f.name, f.lineup_source_url, f.lineup,
+      `SELECT f.id, f.name, f.lineup_source_url, f.lineup, f.flyer,
               f.dates, f.starts_on, f.ends_on, f.lineup_status
          FROM public.festivals f
         WHERE ${filter}
@@ -251,7 +252,11 @@ function targetYearOf(row) {
 // pero la página no los muestra, o el texto visible es tan corto que parece
 // renderizado por JavaScript. Así el barrido no llena de candidatas páginas
 // que ya funcionan por texto.
-function shouldLookForFlyer(analysis, lineupHits) {
+// Si el festival ya tiene un flyer confirmado en el catálogo, no se buscan ni
+// sugieren candidatas: ya hay un cartel elegido y sugerir otro solo gasta
+// recursos y ensucia el panel.
+function shouldLookForFlyer(analysis, lineupHits, hasFlyer = false) {
+  if (hasFlyer) return false;
   if (!analysis) return false;
   if (analysis.triage === 'lineup_not_in_html' || analysis.triage === 'possibly_js_or_blocked') return true;
   return Boolean(lineupHits && lineupHits.total > 0 && lineupHits.matched === 0);
@@ -307,7 +312,8 @@ async function scanRows(rows, { concurrency = 2, now = new Date(), fetch = fetch
           // Candidatas a flyer: solo cuando el texto no muestra el lineup (el
           // caso NOS Alive: el cartel es una imagen y los nombres no están en el
           // HTML). El admin las confirma desde el panel.
-          const flyerCandidates = shouldLookForFlyer(analysis, lineupHits)
+          const hasFlyer = Boolean(row.flyer && String(row.flyer).trim());
+          const flyerCandidates = shouldLookForFlyer(analysis, lineupHits, hasFlyer)
             ? extractImageCandidates(html, {
               pageUrl: fetched.finalUrl || row.lineupSourceUrl,
               year: targetYearOf(row),
@@ -446,6 +452,13 @@ function decideObservation(row, result) {
 // Devuelve cuántas se insertaron por primera vez.
 async function saveFlyerCandidates(client, festivalId, sourceUrl, candidates) {
   if (!Array.isArray(candidates) || candidates.length === 0) return 0;
+  // Guarda extra: si entre el escaneo y el guardado el festival ya tiene un
+  // flyer confirmado, no se insertan sugerencias.
+  const current = await client.query(
+    'SELECT flyer FROM public.festivals WHERE id = $1',
+    [festivalId]
+  );
+  if (current.rows[0] && current.rows[0].flyer && String(current.rows[0].flyer).trim()) return 0;
   let inserted = 0;
   for (const candidate of candidates.slice(0, MAX_FLYER_CANDIDATES)) {
     try {

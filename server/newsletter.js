@@ -84,19 +84,26 @@ function buildNewsletter({
     ensureGroup(festival).events.push(event);
   };
 
-  // Lineups: solo la propuesta aprobada más nueva por festival.
+  // Lineups: solo la propuesta aprobada más nueva por festival que realmente
+  // traiga una grilla. Aprobar una propuesta `unannounced` con 0 artistas
+  // (por ejemplo, para publicar solo el estado de las entradas) NO es un
+  // lineup nuevo y no debe anunciarse como "Se publicó el lineup".
   const lineupSeen = new Set();
   for (const proposal of lineupProposals) {
     if (lineupSeen.has(proposal.festivalId)) continue;
-    lineupSeen.add(proposal.festivalId);
+    const status = proposal.lineupStatus;
+    if (status !== 'confirmed' && status !== 'partial') continue;
     const festival = festivals.find((f) => f.id === proposal.festivalId);
     if (!festival) continue;
     const lineup = Array.isArray(festival.lineup) ? festival.lineup : [];
+    const artistsCount = lineup.length || Number(proposal.artistsCount) || 0;
+    if (artistsCount <= 0) continue;
+    lineupSeen.add(proposal.festivalId);
     const matchedArtists = lineup.filter((name) => artistSet.has(normalizeArtist(name))).slice(0, 3);
     addEvent(festival, {
       type: 'lineup',
       title: 'Se publicó el lineup',
-      detail: `${proposal.lineupStatus === 'confirmed' ? 'Cartel confirmado' : 'Cartel parcial'} · ${proposal.artistsCount} artistas`,
+      detail: `${status === 'confirmed' ? 'Cartel confirmado' : 'Cartel parcial'} · ${artistsCount} artistas`,
       matchedArtists,
     });
   }

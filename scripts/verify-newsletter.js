@@ -130,6 +130,52 @@ function response(body, status = 200) {
   assert.match(empty.html, /No hay novedades esta semana/);
   assert.strictEqual(empty.items.length, 0);
 
+  // Una propuesta `unannounced` con 0 artistas (aprobada solo para publicar
+  // entradas) NO debe anunciarse como "Se publicó el lineup".
+  const unannouncedOnly = buildNewsletter({
+    user: USER,
+    data: {
+      festivals: [{
+        id: 'ultra-buenos-aires', name: 'Ultra Buenos Aires', lineup: [], dates: '2-3 Abril 2027',
+        lineupStatus: 'unannounced', ticketsStatus: null, ticketsUpdatedAt: null,
+      }],
+      lineupProposals: [{
+        festivalId: 'ultra-buenos-aires', lineupStatus: 'unannounced', artistsCount: 0,
+        reviewedAt: new Date('2026-12-07T18:59:21.000Z'),
+      }],
+      factProposals: [],
+      artists: [],
+    },
+    since: SINCE,
+    appUrl: APP_URL,
+    unsubscribeUrl: unsubUrl,
+  });
+  assert.strictEqual(unannouncedOnly.hasNews, false, 'unannounced con 0 artistas no es novedad de lineup');
+  assert.ok(!unannouncedOnly.html.includes('Se publicó el lineup'));
+
+  const ultraWithTickets = buildNewsletter({
+    user: USER,
+    data: {
+      festivals: [{
+        id: 'ultra-buenos-aires', name: 'Ultra Buenos Aires', lineup: [], dates: '2-3 Abril 2027',
+        lineupStatus: 'unannounced', ticketsStatus: 'on_sale', ticketsUpdatedAt: new Date('2026-12-07T18:59:21.000Z'),
+      }],
+      lineupProposals: [{
+        festivalId: 'ultra-buenos-aires', lineupStatus: 'unannounced', artistsCount: 0,
+        reviewedAt: new Date('2026-12-07T18:59:21.000Z'),
+      }],
+      factProposals: [],
+      artists: [],
+    },
+    since: SINCE,
+    appUrl: APP_URL,
+    unsubscribeUrl: unsubUrl,
+  });
+  assert.strictEqual(ultraWithTickets.hasNews, true);
+  assert.deepStrictEqual(ultraWithTickets.items[0].events.map((event) => event.type), ['tickets']);
+  assert.ok(!ultraWithTickets.html.includes('Se publicó el lineup'));
+  assert.match(ultraWithTickets.html, /Entradas: A la venta/);
+
   // Entradas viejas (antes de `since`) no cuentan.
   const oldTickets = buildNewsletter({
     user: USER,
@@ -204,7 +250,7 @@ function response(body, status = 200) {
     /401/,
   );
 
-  console.log('OK verify-newsletter: token, builder, HTML/texto, muestra, sin novedades y Resend.');
+  console.log('OK verify-newsletter: token, builder, HTML/texto, muestra, sin novedades, unannounced sin lineup y Resend.');
 })().catch((error) => {
   console.error(error && error.stack ? error.stack : String(error));
   process.exit(1);

@@ -18,7 +18,7 @@
  * en server/server.js, que se las enganchamos con registerServer(app).
  *
  * En produccion Vercel sirve ademas el contenido de public/ como estatico por
- * CDN, y las rutas /api/*, /auth/* y /health llegan a esta funcion.
+ * CDN, y las rutas /api/*, /auth/*, /health y /go/* llegan a esta funcion.
  */
 // La configuracion privada de desarrollo local tiene prioridad sobre .env.
 // Esto permite mantener .env para otros entornos sin apuntar localhost a prod.

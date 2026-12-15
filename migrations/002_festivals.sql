@@ -977,7 +977,7 @@ INSERT INTO festivals (
     'Amsterdam',
     'Amsterdamse Bos, Amsterdam, Países Bajos',
     'NL',
-    '2027 (fecha por anunciar)',
+    '30 Julio - 1 Agosto 2027',
     'https://www.dekmantelfestival.com',
     'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=800',
     NULL,

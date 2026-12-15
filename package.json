@@ -22,7 +22,8 @@
     "test:rollover": "node scripts/verify-rollover-report.js",
     "test:dates": "node scripts/verify-date-range.js",
     "test:storage": "node scripts/verify-flyer-storage.js",
-    "test:newsletter": "node scripts/verify-newsletter.js"
+    "test:newsletter": "node scripts/verify-newsletter.js",
+    "test:metrics": "node scripts/verify-festival-metrics.js"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",

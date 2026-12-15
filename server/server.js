@@ -2036,6 +2036,99 @@ function registerServer(app) {
   });
 
   // ==========================================
+  // MÉTRICAS DE INTERÉS POR FESTIVAL (migración 028)
+  // ==========================================
+  //
+  // Tres eventos agregados por día, sin datos personales:
+  //   - festival_view: lo manda el frontend al renderizar la ficha.
+  //   - ticket_click / website_click: se registran acá en el servidor al pasar
+  //     por /go/entradas/:id y /go/sitio/:id, así no se pierden si el navegador
+  //     bloquea JS o el beacon. El redirect usa 302 + no-store para que cada
+  //     click cuente y el navegador no cachee el salto.
+
+  const CLIENT_METRIC_EVENTS = new Set(['festival_view']);
+
+  app.post('/api/festival-events', async (req, res) => {
+    const rawId = req.body && req.body.festivalId;
+    const festivalId = typeof rawId === 'string' ? rawId.trim() : '';
+    const eventType = req.body && req.body.event;
+    if (!festivalId || festivalId.length > 100 || !CLIENT_METRIC_EVENTS.has(eventType)) {
+      return res.status(400).json({ error: 'Evento inválido' });
+    }
+    try {
+      const recorded = await db.recordFestivalEvent(festivalId, eventType);
+      if (!recorded) {
+        return res.status(404).json({ error: 'Festival no encontrado' });
+      }
+      return res.status(204).end();
+    } catch (err) {
+      console.error('Error registrando evento de festival:', err.message);
+      return res.status(500).json({ error: 'Error al registrar el evento' });
+    }
+  });
+
+  const registerFestivalRedirect = (route, eventType) => {
+    app.get(route, async (req, res) => {
+      const festivalId = String(req.params.festivalId || '').trim();
+      if (!festivalId) {
+        return res.status(400).type('text/plain').send('Festival inválido');
+      }
+      try {
+        const website = await db.getFestivalWebsite(festivalId);
+        if (website === null) {
+          return res.status(404).type('text/plain').send('Festival no encontrado');
+        }
+
+        // El registro del click es best-effort: si falla la métrica, el usuario
+        // igual tiene que poder salir hacia la página oficial.
+        try {
+          await db.recordFestivalEvent(festivalId, eventType);
+        } catch (metricError) {
+          console.error(`Error registrando métrica ${eventType}:`, metricError.message);
+        }
+
+        res.set('Cache-Control', 'no-store');
+        let target = null;
+        try {
+          const parsed = new URL(String(website || '').trim());
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            target = parsed.toString();
+          }
+        } catch {
+          target = null;
+        }
+        if (!target) {
+          return res.redirect(302, `/festival/${encodeURIComponent(festivalId)}`);
+        }
+        return res.redirect(302, target);
+      } catch (err) {
+        console.error('Error redirigiendo salida de festival:', err.message);
+        return res.status(500).type('text/plain').send('Error interno del servidor');
+      }
+    });
+  };
+
+  // Cuando exista `festivals.tickets_url` (fase de afiliados), /go/entradas
+  // redirigirá a ese link; por ahora usa el website oficial como fallback.
+  registerFestivalRedirect('/go/entradas/:festivalId', 'ticket_click');
+  registerFestivalRedirect('/go/sitio/:festivalId', 'website_click');
+
+  app.get('/api/admin/festival-metrics', auth.requireAuth, requireAdmin, async (req, res) => {
+    const rawDays = req.query.days === undefined ? '30' : String(req.query.days);
+    const days = Number(rawDays);
+    if (!db.METRIC_RANGES.includes(days)) {
+      return res.status(400).json({ error: 'Rango inválido. Usá 7, 30 o 90 días.' });
+    }
+    try {
+      const metrics = await db.getFestivalMetrics(days);
+      res.json(metrics);
+    } catch (err) {
+      console.error('Error leyendo métricas de festivales:', err.message);
+      res.status(500).json({ error: 'Error al leer las métricas' });
+    }
+  });
+
+  // ==========================================
   // HEALTH CHECK
   // ==========================================
 
@@ -2052,7 +2145,7 @@ function registerServer(app) {
       return res.status(404).json({ error: 'Not found' });
     }
     // En produccion esta ruta no deberia alcanzarse nunca: el rewrite de
-    // vercel.json manda todo lo que no sea /api, /auth o /health a /index.html,
+    // vercel.json manda todo lo que no sea /api, /auth, /health o /go a /index.html,
     // y ese archivo lo sirve el CDN. Si una ruta de la SPA llegara igual hasta
     // aca, en Vercel el sendFile falla (public/ no viaja en el bundle de la
     // funcion y express.static se ignora), asi que avisamos con un mensaje claro

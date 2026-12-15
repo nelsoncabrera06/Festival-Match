@@ -903,6 +903,109 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .spotify-toggle { margin-left: 0; }
 }
 
+/* Admin - Métricas de interés por festival (15/12/2026).
+   Tabla y tarjetas simples, sin librerías de gráficos: el ranking se lee de un
+   vistazo y la barra de total da la proporción relativa al festival top. */
+.metrics-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.metrics-header h4 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.metrics-header .admin-proposals-help {
+  margin-top: 6px;
+  max-width: 640px;
+}
+
+.metrics-range-filters {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+}
+
+.metrics-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 18px 0;
+}
+
+.metrics-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid rgba(223, 241, 222, .1);
+  border-radius: 14px;
+  background: rgba(18, 25, 21, .72);
+}
+
+.metrics-card-label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.metrics-card-value {
+  color: var(--accent);
+  font-size: 26px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.metrics-table-container {
+  overflow-x: auto;
+  border: 1px solid rgba(223, 241, 222, .08);
+  border-radius: 14px;
+}
+
+.metrics-table td {
+  vertical-align: middle;
+}
+
+.metrics-festival-dates {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.metrics-number-cell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.metrics-total-cell {
+  min-width: 140px;
+  font-variant-numeric: tabular-nums;
+}
+
+.metrics-bar {
+  margin-top: 6px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(223, 241, 222, .1);
+  overflow: hidden;
+}
+
+.metrics-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+@media (max-width: 720px) {
+  .metrics-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (max-width: 900px) {
   .landing { grid-template-columns: minmax(0, 1fr); min-height: auto; }
   .landing-content { max-width: none; }

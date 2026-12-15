@@ -43,6 +43,7 @@ let adminFactsData = []; // Cache de propuestas de datos para admin
 let adminFlyerCandidatesData = []; // Cache de candidatas a flyer para admin
 let currentAdminFestivalSearch = ''; // Filtro de la tabla de Festivales del admin
 let currentUsersTab = 'users'; // Sub-tab de Usuarios: users | newsletter
+let currentMetricsDays = 30; // Rango del tab Métricas del admin: 7 | 30 | 90
 let flyerManualFestivalId = ''; // Festival elegido en "Cargar flyer a mano"
 let userToDelete = null; // Usuario pendiente de eliminar
 
@@ -293,6 +294,10 @@ function cacheElements() {
   elements.adminFestivalsCount = document.getElementById('admin-festivals-count');
   elements.adminFestivalsSearch = document.getElementById('admin-festivals-search');
   elements.adminFlyersSection = document.getElementById('admin-flyers-section');
+  elements.adminMetricsSection = document.getElementById('admin-metrics-section');
+  elements.adminMetricsSummary = document.getElementById('admin-metrics-summary');
+  elements.adminMetricsContent = document.getElementById('admin-metrics-content');
+  elements.adminMetricsRangeBtns = document.querySelectorAll('[data-metrics-days]');
   elements.adminFlyers = document.getElementById('admin-flyers');
   elements.adminFlyersPendingBadge = document.getElementById('admin-flyers-pending-badge');
   elements.flyerManualToggle = document.getElementById('flyer-manual-toggle');
@@ -593,6 +598,16 @@ function setupEventListeners() {
   elements.adminProposals?.addEventListener('click', handleAdminProposalClick);
 
   // Admin - filtros y acciones de propuestas de datos
+  elements.adminMetricsRangeBtns?.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const days = Number(btn.dataset.metricsDays);
+      if (![7, 30, 90].includes(days)) return;
+      currentMetricsDays = days;
+      elements.adminMetricsRangeBtns.forEach(b => b.classList.toggle('active', b === btn));
+      loadAdminMetrics();
+    });
+  });
+
   elements.adminFactFilterBtns?.forEach(btn => {
     btn.addEventListener('click', () => {
       elements.adminFactFilterBtns.forEach(b => b.classList.remove('active'));
@@ -949,6 +964,105 @@ async function loadAdminTabCounts() {
   } catch (err) {
     // Los contadores son informativos: si fallan, el panel sigue funcionando.
     console.error('Error loading admin tab counts:', err);
+  }
+}
+
+// ==========================================
+// Admin - Métricas de interés por festival
+// ==========================================
+
+function renderAdminMetrics(data) {
+  if (!elements.adminMetricsSummary || !elements.adminMetricsContent) return;
+
+  const totals = data.totals || {};
+  const cards = [
+    { label: 'Vistas de ficha', value: Number(totals.festivalViews) || 0 },
+    { label: 'Clics en entradas', value: Number(totals.ticketClicks) || 0 },
+    { label: 'Clics en sitio oficial', value: Number(totals.websiteClicks) || 0 },
+    { label: 'Total', value: Number(totals.all) || 0 }
+  ];
+  elements.adminMetricsSummary.innerHTML = cards.map(card => `
+    <div class="metrics-card">
+      <span class="metrics-card-label">${escapeHtml(card.label)}</span>
+      <strong class="metrics-card-value">${card.value.toLocaleString('es-ES')}</strong>
+    </div>
+  `).join('');
+
+  const festivals = Array.isArray(data.festivals) ? data.festivals : [];
+  if (!festivals.length) {
+    elements.adminMetricsContent.innerHTML = `
+      <div class="admin-empty">
+        Todavía no hay métricas en los últimos ${Number(data.days) || currentMetricsDays} días.
+      </div>
+    `;
+    return;
+  }
+
+  const maxTotal = Math.max(...festivals.map(f => Number(f.total) || 0), 1);
+  const rows = festivals.map(festival => {
+    const total = Number(festival.total) || 0;
+    const width = Math.max(2, Math.round((total / maxTotal) * 100));
+    return `
+      <tr>
+        <td>
+          <a class="admin-festival-link" href="/festival/${encodeURIComponent(festival.festivalId)}"
+             target="_blank" rel="noopener noreferrer">
+            <strong>${escapeHtml(festival.festivalName || festival.festivalId)}</strong>
+          </a>
+          <span class="metrics-festival-dates">${escapeHtml(festival.dates || '')}</span>
+        </td>
+        <td class="metrics-number-cell">${(Number(festival.festivalViews) || 0).toLocaleString('es-ES')}</td>
+        <td class="metrics-number-cell">${(Number(festival.ticketClicks) || 0).toLocaleString('es-ES')}</td>
+        <td class="metrics-number-cell">${(Number(festival.websiteClicks) || 0).toLocaleString('es-ES')}</td>
+        <td class="metrics-total-cell">
+          <strong>${total.toLocaleString('es-ES')}</strong>
+          <div class="metrics-bar"><span style="width: ${width}%"></span></div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  elements.adminMetricsContent.innerHTML = `
+    <div class="metrics-table-container">
+      <table class="admin-festivals-table metrics-table">
+        <thead>
+          <tr>
+            <th>Festival</th>
+            <th>Vistas ficha</th>
+            <th>Clics entradas</th>
+            <th>Clics sitio oficial</th>
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+async function loadAdminMetrics() {
+  if (!isUserAdmin || !elements.adminMetricsContent) return;
+
+  elements.adminMetricsSummary.innerHTML = '';
+  elements.adminMetricsContent.innerHTML = `
+    <div class="admin-loading">
+      <div class="mini-loader"></div>
+      <span>Cargando métricas...</span>
+    </div>
+  `;
+
+  try {
+    const response = await fetch(`/api/admin/festival-metrics?days=${currentMetricsDays}`, {
+      credentials: 'include'
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Error al cargar métricas');
+    renderAdminMetrics(data);
+  } catch (err) {
+    console.error('Error loading festival metrics:', err);
+    elements.adminMetricsContent.innerHTML = `
+      <div class="admin-error">${escapeHtml(err.message || 'Error al cargar métricas')}</div>
+    `;
   }
 }
 
@@ -1842,6 +1956,9 @@ function switchAdminTab(tab) {
   if (elements.adminFlyersSection) {
     elements.adminFlyersSection.style.display = tab === 'flyers' ? 'block' : 'none';
   }
+  if (elements.adminMetricsSection) {
+    elements.adminMetricsSection.style.display = tab === 'metrics' ? 'block' : 'none';
+  }
   if (elements.adminUsersSection) {
     elements.adminUsersSection.style.display = tab === 'users' ? 'block' : 'none';
   }
@@ -1865,6 +1982,9 @@ function switchAdminTab(tab) {
   }
   if (tab === 'facts') {
     loadAdminFacts();
+  }
+  if (tab === 'metrics') {
+    loadAdminMetrics();
   }
   if (tab === 'users') {
     switchUsersTab(currentUsersTab);
@@ -3755,7 +3875,7 @@ function renderFestivalsGrid(festivals) {
 
           <div class="festival-links-row">
             <a href="/festival/${festival.id}" class="festival-detail-link" data-festival-id="${festival.id}">Ver mas info +</a>
-            <a href="${festival.website}" target="_blank" rel="noopener" class="festival-link-official">Sitio oficial ↗</a>
+            <a href="/go/sitio/${encodeURIComponent(festival.id)}" target="_blank" rel="noopener noreferrer" class="festival-link-official">Sitio oficial ↗</a>
           </div>
         </div>
       </div>
@@ -3803,7 +3923,7 @@ function renderFestivalsTable(festivals) {
               <a href="/festival/${festival.id}" class="festival-detail-link" data-festival-id="${festival.id}">
                 <strong>${escapeHtml(festival.name)}</strong>
               </a>
-              <a href="${festival.website}" target="_blank" rel="noopener" class="festival-link-icon" title="Ir al sitio oficial">
+              <a href="/go/sitio/${encodeURIComponent(festival.id)}" target="_blank" rel="noopener noreferrer" class="festival-link-icon" title="Ir al sitio oficial">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
                   <polyline points="15 3 21 3 21 9"></polyline>
@@ -5157,7 +5277,7 @@ function renderFestivalTickets(festival) {
   // o "próximamente" manda al sitio oficial sin prometer nada.
   const canBuy = tickets.status === 'on_sale' || tickets.status === 'presale';
   const buyLink = festival.website
-    ? `<a class="festival-tickets-link" href="${escapeHtml(festival.website)}" target="_blank" rel="noopener noreferrer">
+    ? `<a class="festival-tickets-link" href="/go/entradas/${encodeURIComponent(festival.id)}" target="_blank" rel="noopener noreferrer">
          ${escapeHtml(canBuy ? t('festival.buyTickets') : t('festival.website'))} ↗
        </a>`
     : '';
@@ -5185,9 +5305,37 @@ function formatShortDate(value) {
   return date.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+// Métrica liviana desde el cliente. Usa sendBeacon (no retrasa la navegación)
+// y cae a fetch keepalive si el navegador no lo soporta. No bloquea ni muestra
+// errores: la métrica es un extra y el usuario no tiene que enterarse.
+function trackFestivalEvent(festivalId, event) {
+  if (!festivalId || !event) return;
+  const payload = JSON.stringify({ festivalId, event });
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      const blob = new Blob([payload], { type: 'application/json' });
+      if (navigator.sendBeacon('/api/festival-events', blob)) return;
+    }
+  } catch (err) {
+    // Seguir con fetch como fallback.
+  }
+  try {
+    fetch('/api/festival-events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      keepalive: true
+    }).catch(() => {});
+  } catch (err) {
+    // Sin red o sin fetch: no afecta la navegación.
+  }
+}
+
 async function showFestivalDetail(festivalId) {
   const festival = festivalsData.find(f => f.id === festivalId);
   if (!festival) return;
+
+  trackFestivalEvent(festival.id, 'festival_view');
 
   const statusConfig = {
     'confirmed': { label: t('festival.confirmed'), class: 'confirmed' },
@@ -5218,7 +5366,7 @@ async function showFestivalDetail(festivalId) {
         </p>
         <div class="festival-links">
           ${festival.website ? `
-          <a href="${escapeHtml(festival.website)}" target="_blank" rel="noopener noreferrer" class="festival-link-text">
+          <a href="/go/sitio/${encodeURIComponent(festival.id)}" target="_blank" rel="noopener noreferrer" class="festival-link-text">
             ${escapeHtml(t('festival.officialSite'))} ↗
           </a>` : ''}
           ${festival.instagram ? `

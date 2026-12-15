@@ -6,7 +6,7 @@
   },
   "rewrites": [
     {
-      "source": "/((?!api/|auth/|health).*)",
+      "source": "/((?!api/|auth/|health|go/).*)",
       "destination": "/index.html"
     }
   ]

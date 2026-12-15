@@ -415,6 +415,16 @@ soporte irregular de salida estructurada), aunque sirven para una comparación p
 - [ ] **Fuera de alcance:** mostrar "próximo anuncio del lineup" (`lineup_announcement`) sigue
       solo en la propuesta. Es el mismo patrón y se puede resolver igual cuando se decida.
 
+### Métricas de interés por festival (15/12/2026)
+
+- [x] **Migración 028 aplicada en Supabase:** `festival_metrics_daily (festival_id, day, event_type, count)`, día UTC, RLS activo y sin permisos para `anon`/`authenticated`. Aditiva: aplicar antes de deployar el código que la consulta (ya aplicada).
+- [x] Tres eventos agregados por día, sin IP ni usuario: `festival_view` (abrir `/festival/:id`), `ticket_click` (botón de entradas) y `website_click` (link "Sitio oficial").
+- [x] `POST /api/festival-events` acepta solo `festival_view` desde el frontend (`sendBeacon`/`fetch keepalive`). Los clics salientes se registran server-side en `GET /go/entradas/:festivalId` y `GET /go/sitio/:festivalId`: 302 + `Cache-Control: no-store`, con fallback al `/festival/:id` si no hay website válido. `vercel.json` excluye `go/` del rewrite SPA.
+- [x] `GET /api/admin/festival-metrics?days=7|30|90` (requireAuth + requireAdmin) devuelve totales y ranking por festival. Tab **Métricas** en el admin con tarjetas resumen, selector de rango y tabla con barra relativa al top. Sin librerías de gráficos.
+- [x] `/go/entradas` hoy redirige a `festivals.website`; cuando se agregue `tickets_url` para afiliados solo cambia el destino, no el tracking.
+- [x] Tests `npm run test:metrics`; `test:festivals`, `test:approval`, `test:newsletter` y `test:radar` siguen pasando. SQL validado contra Supabase con `ROLLBACK`.
+- [ ] **Siguiente paso (no empezado):** investigar 5 festivales con más clics y ticketeras con programa de afiliados; agregar `tickets_url` + aviso de afiliación.
+
 ### Flyers: detección de candidatas + confirmación humana (30/11/2026)
 
 - [x] **Se reintrodujo el flyer, pero como UNA URL, no galería.** La 022 había eliminado

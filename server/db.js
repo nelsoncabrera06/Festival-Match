@@ -351,6 +351,18 @@ async function initDatabase() {
   await pool.query('CREATE INDEX IF NOT EXISTS festival_fact_proposals_pending_idx ON festival_fact_proposals (first_seen_at DESC) WHERE review_status = \'pending\'');
   await pool.query('CREATE INDEX IF NOT EXISTS festival_fact_proposals_festival_idx ON festival_fact_proposals (festival_id, first_seen_at DESC)');
 
+  // Métricas de interés por festival (migrations/028). Solo agregados diarios,
+  // sin IP ni usuario. El día se guarda en UTC.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS festival_metrics_daily (
+      festival_id TEXT NOT NULL REFERENCES festivals(id) ON DELETE CASCADE,
+      day         DATE NOT NULL,
+      event_type  TEXT NOT NULL CHECK (event_type IN ('festival_view', 'ticket_click', 'website_click')),
+      count       INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
+      PRIMARY KEY (festival_id, day, event_type)
+    )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS festival_metrics_daily_day_idx ON festival_metrics_daily (day, event_type)');
+
   console.log('Base de datos PostgreSQL inicializada');
 }
 
@@ -874,6 +886,100 @@ async function getFestivalById(id) {
     [id]
   );
   return result.rows[0] ? rowToFestival(result.rows[0]) : null;
+}
+
+// URL de salida para los redirects /go/*. Devuelve null si el festival no
+// existe y '' si existe pero no tiene website cargado.
+async function getFestivalWebsite(id) {
+  const result = await pool.query(
+    'SELECT website FROM public.festivals WHERE id = $1',
+    [id]
+  );
+  if (!result.rows[0]) return null;
+  return result.rows[0].website || '';
+}
+
+// ==========================================
+// Métricas de interés por festival (migración 028)
+// ==========================================
+
+const FESTIVAL_METRIC_EVENTS = Object.freeze(['festival_view', 'ticket_click', 'website_click']);
+const METRIC_RANGES = Object.freeze([7, 30, 90]);
+
+// Suma 1 al contador diario del festival/evento. El INSERT ... SELECT evita
+// tocar la FK con un festival inexistente: si el id no existe devuelve false.
+async function recordFestivalEvent(festivalId, eventType) {
+  if (typeof festivalId !== 'string' || !festivalId.trim()) {
+    throw new Error('festivalId inválido');
+  }
+  if (!FESTIVAL_METRIC_EVENTS.includes(eventType)) {
+    throw new Error('evento inválido');
+  }
+  const result = await pool.query(
+    `INSERT INTO public.festival_metrics_daily (festival_id, day, event_type, count)
+     SELECT f.id, (NOW() AT TIME ZONE 'UTC')::date, $2, 1
+       FROM public.festivals f
+      WHERE f.id = $1
+     ON CONFLICT (festival_id, day, event_type)
+     DO UPDATE SET count = festival_metrics_daily.count + 1
+     RETURNING count`,
+    [festivalId.trim(), eventType]
+  );
+  return result.rows.length > 0;
+}
+
+// Totales del rango + ranking por festival. `days` acepta 7, 30 o 90; cualquier
+// otro valor cae a 30 para que un query string raro no rompa el dashboard.
+async function getFestivalMetrics(days = 30) {
+  const range = METRIC_RANGES.includes(Number(days)) ? Number(days) : 30;
+
+  const totalsResult = await pool.query(
+    `SELECT event_type, COALESCE(SUM(count), 0)::int AS total
+       FROM public.festival_metrics_daily
+      WHERE day >= (NOW() AT TIME ZONE 'UTC')::date - ($1::int - 1)
+      GROUP BY event_type`,
+    [range]
+  );
+
+  const rankingResult = await pool.query(
+    `SELECT f.id, f.name, f.dates,
+            COALESCE(SUM(m.count) FILTER (WHERE m.event_type = 'festival_view'), 0)::int AS festival_views,
+            COALESCE(SUM(m.count) FILTER (WHERE m.event_type = 'ticket_click'), 0)::int AS ticket_clicks,
+            COALESCE(SUM(m.count) FILTER (WHERE m.event_type = 'website_click'), 0)::int AS website_clicks
+       FROM public.festival_metrics_daily m
+       JOIN public.festivals f ON f.id = m.festival_id
+      WHERE m.day >= (NOW() AT TIME ZONE 'UTC')::date - ($1::int - 1)
+      GROUP BY f.id, f.name, f.dates
+      ORDER BY SUM(m.count) DESC, f.name ASC
+      LIMIT 100`,
+    [range]
+  );
+
+  const totals = { festivalViews: 0, ticketClicks: 0, websiteClicks: 0, all: 0 };
+  for (const row of totalsResult.rows) {
+    const value = Number(row.total) || 0;
+    if (row.event_type === 'festival_view') totals.festivalViews = value;
+    else if (row.event_type === 'ticket_click') totals.ticketClicks = value;
+    else if (row.event_type === 'website_click') totals.websiteClicks = value;
+  }
+  totals.all = totals.festivalViews + totals.ticketClicks + totals.websiteClicks;
+
+  const festivals = rankingResult.rows.map((row) => {
+    const festivalViews = Number(row.festival_views) || 0;
+    const ticketClicks = Number(row.ticket_clicks) || 0;
+    const websiteClicks = Number(row.website_clicks) || 0;
+    return {
+      festivalId: row.id,
+      festivalName: row.name,
+      dates: row.dates,
+      festivalViews,
+      ticketClicks,
+      websiteClicks,
+      total: festivalViews + ticketClicks + websiteClicks,
+    };
+  });
+
+  return { days: range, totals, festivals };
 }
 
 // Crear un festival. Lo usa POST /api/admin/suggestions/:id/approve cuando una
@@ -2066,6 +2172,12 @@ module.exports = {
   getFestivals,
   getAdminFestivals,
   getFestivalById,
+  getFestivalWebsite,
+  // Métricas de interés por festival (migración 028)
+  FESTIVAL_METRIC_EVENTS,
+  METRIC_RANGES,
+  recordFestivalEvent,
+  getFestivalMetrics,
   // Mapeo fila -> festival. Exportado para testear el contrato público (claves
   // opcionales omitidas, `tickets` derivado de las columnas de la 023).
   rowToFestival,

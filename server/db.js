@@ -358,8 +358,10 @@ async function initDatabase() {
       festival_id TEXT NOT NULL REFERENCES festivals(id) ON DELETE CASCADE,
       day         DATE NOT NULL,
       event_type  TEXT NOT NULL CHECK (event_type IN ('festival_view', 'ticket_click', 'website_click')),
+      role_group  TEXT NOT NULL DEFAULT 'anonymous'
+                    CHECK (role_group IN ('anonymous', 'user', 'admin')),
       count       INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
-      PRIMARY KEY (festival_id, day, event_type)
+      PRIMARY KEY (festival_id, day, event_type, role_group)
     )`);
   await pool.query('CREATE INDEX IF NOT EXISTS festival_metrics_daily_day_idx ON festival_metrics_daily (day, event_type)');
 
@@ -659,7 +661,7 @@ async function createSession(userId) {
 
 async function getSession(sessionId) {
   const result = await pool.query(`
-    SELECT s.*, u.id as user_id, u.email, u.name
+    SELECT s.*, u.id as user_id, u.email, u.name, u.role
     FROM sessions s
     JOIN users u ON s.user_id = u.id
     WHERE s.id = $1 AND s.expires_at > NOW()
@@ -905,40 +907,52 @@ async function getFestivalWebsite(id) {
 
 const FESTIVAL_METRIC_EVENTS = Object.freeze(['festival_view', 'ticket_click', 'website_click']);
 const METRIC_RANGES = Object.freeze([7, 30, 90]);
+const METRIC_ROLE_GROUPS = Object.freeze(['anonymous', 'user', 'admin']);
+const DEFAULT_METRIC_ROLES = Object.freeze(['anonymous', 'user']);
 
-// Suma 1 al contador diario del festival/evento. El INSERT ... SELECT evita
+// Suma 1 al contador diario del festival/evento/rol. El INSERT ... SELECT evita
 // tocar la FK con un festival inexistente: si el id no existe devuelve false.
-async function recordFestivalEvent(festivalId, eventType) {
+async function recordFestivalEvent(festivalId, eventType, roleGroup = 'anonymous') {
   if (typeof festivalId !== 'string' || !festivalId.trim()) {
     throw new Error('festivalId inválido');
   }
   if (!FESTIVAL_METRIC_EVENTS.includes(eventType)) {
     throw new Error('evento inválido');
   }
+  if (!METRIC_ROLE_GROUPS.includes(roleGroup)) {
+    throw new Error('rol de métrica inválido');
+  }
   const result = await pool.query(
-    `INSERT INTO public.festival_metrics_daily (festival_id, day, event_type, count)
-     SELECT f.id, (NOW() AT TIME ZONE 'UTC')::date, $2, 1
+    `INSERT INTO public.festival_metrics_daily (festival_id, day, event_type, role_group, count)
+     SELECT f.id, (NOW() AT TIME ZONE 'UTC')::date, $2, $3, 1
        FROM public.festivals f
       WHERE f.id = $1
-     ON CONFLICT (festival_id, day, event_type)
+     ON CONFLICT (festival_id, day, event_type, role_group)
      DO UPDATE SET count = festival_metrics_daily.count + 1
      RETURNING count`,
-    [festivalId.trim(), eventType]
+    [festivalId.trim(), eventType, roleGroup]
   );
   return result.rows.length > 0;
 }
 
-// Totales del rango + ranking por festival. `days` acepta 7, 30 o 90; cualquier
-// otro valor cae a 30 para que un query string raro no rompa el dashboard.
-async function getFestivalMetrics(days = 30) {
+// Totales del rango + ranking por festival, filtrando los grupos de rol
+// pedidos. `days` acepta 7, 30 o 90; cualquier otro valor cae a 30. Si no se
+// pasan roles se excluye admin/dev por defecto (anonymous + user).
+async function getFestivalMetrics(days = 30, roles = DEFAULT_METRIC_ROLES) {
   const range = METRIC_RANGES.includes(Number(days)) ? Number(days) : 30;
+  const requestedRoles = Array.isArray(roles) ? roles : DEFAULT_METRIC_ROLES;
+  const roleGroups = requestedRoles.filter(role => METRIC_ROLE_GROUPS.includes(role));
+  const effectiveRoles = Array.isArray(roles) && roleGroups.length === 0 && requestedRoles.length === 0
+    ? []
+    : (roleGroups.length ? Array.from(new Set(roleGroups)) : Array.from(DEFAULT_METRIC_ROLES));
 
   const totalsResult = await pool.query(
     `SELECT event_type, COALESCE(SUM(count), 0)::int AS total
        FROM public.festival_metrics_daily
       WHERE day >= (NOW() AT TIME ZONE 'UTC')::date - ($1::int - 1)
+        AND role_group = ANY($2::text[])
       GROUP BY event_type`,
-    [range]
+    [range, effectiveRoles]
   );
 
   const rankingResult = await pool.query(
@@ -949,10 +963,11 @@ async function getFestivalMetrics(days = 30) {
        FROM public.festival_metrics_daily m
        JOIN public.festivals f ON f.id = m.festival_id
       WHERE m.day >= (NOW() AT TIME ZONE 'UTC')::date - ($1::int - 1)
+        AND m.role_group = ANY($2::text[])
       GROUP BY f.id, f.name, f.dates
       ORDER BY SUM(m.count) DESC, f.name ASC
       LIMIT 100`,
-    [range]
+    [range, effectiveRoles]
   );
 
   const totals = { festivalViews: 0, ticketClicks: 0, websiteClicks: 0, all: 0 };
@@ -979,7 +994,7 @@ async function getFestivalMetrics(days = 30) {
     };
   });
 
-  return { days: range, totals, festivals };
+  return { days: range, roles: effectiveRoles, totals, festivals };
 }
 
 // Crear un festival. Lo usa POST /api/admin/suggestions/:id/approve cuando una
@@ -2176,6 +2191,8 @@ module.exports = {
   // Métricas de interés por festival (migración 028)
   FESTIVAL_METRIC_EVENTS,
   METRIC_RANGES,
+  METRIC_ROLE_GROUPS,
+  DEFAULT_METRIC_ROLES,
   recordFestivalEvent,
   getFestivalMetrics,
   // Mapeo fila -> festival. Exportado para testear el contrato público (claves

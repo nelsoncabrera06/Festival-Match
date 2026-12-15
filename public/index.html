@@ -583,10 +583,23 @@
                   decidir en qué festivales vale la pena buscar links de entradas o afiliados.
                 </p>
               </div>
-              <div class="admin-filters metrics-range-filters">
-                <button type="button" class="admin-filter-btn" data-metrics-days="7">7 días</button>
-                <button type="button" class="admin-filter-btn active" data-metrics-days="30">30 días</button>
-                <button type="button" class="admin-filter-btn" data-metrics-days="90">90 días</button>
+              <div class="metrics-controls">
+                <div class="admin-filters metrics-range-filters">
+                  <button type="button" class="admin-filter-btn" data-metrics-days="7">7 días</button>
+                  <button type="button" class="admin-filter-btn active" data-metrics-days="30">30 días</button>
+                  <button type="button" class="admin-filter-btn" data-metrics-days="90">90 días</button>
+                </div>
+                <div class="metrics-role-filters">
+                  <label class="metrics-role-option">
+                    <input type="checkbox" data-metrics-role="anonymous" checked> Anónimos
+                  </label>
+                  <label class="metrics-role-option">
+                    <input type="checkbox" data-metrics-role="user" checked> Usuarios
+                  </label>
+                  <label class="metrics-role-option">
+                    <input type="checkbox" data-metrics-role="admin"> Admin/Dev
+                  </label>
+                </div>
               </div>
             </div>
             <div id="admin-metrics-summary" class="metrics-summary"></div>

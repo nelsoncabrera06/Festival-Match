@@ -62,6 +62,7 @@ async function requireAuth(req, res, next) {
     id: session.user_id,
     email: session.email,
     name: session.name,
+    role: session.role,
   };
   req.sessionId = sessionId;
 

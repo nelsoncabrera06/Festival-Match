@@ -2048,6 +2048,25 @@ function registerServer(app) {
 
   const CLIENT_METRIC_EVENTS = new Set(['festival_view']);
 
+  // El rol se resuelve SIEMPRE en el servidor desde la cookie de sesión. Un
+  // visitante sin sesión (la mayoría) cuenta como anonymous; un usuario
+  // logueado común, user; admin o dev, admin. No confiamos en lo que mande el
+  // cliente.
+  async function resolveMetricsRole(req) {
+    const sessionId = req.cookies?.session || req.headers['x-session-id'];
+    if (!sessionId) return 'anonymous';
+    try {
+      const session = await db.getSession(sessionId);
+      if (!session) return 'anonymous';
+      const role = String(session.role || '').toLowerCase();
+      if (role.includes('admin') || role.includes('dev')) return 'admin';
+      return 'user';
+    } catch (err) {
+      console.error('Error resolviendo rol para métricas:', err.message);
+      return 'anonymous';
+    }
+  }
+
   app.post('/api/festival-events', async (req, res) => {
     const rawId = req.body && req.body.festivalId;
     const festivalId = typeof rawId === 'string' ? rawId.trim() : '';
@@ -2056,7 +2075,8 @@ function registerServer(app) {
       return res.status(400).json({ error: 'Evento inválido' });
     }
     try {
-      const recorded = await db.recordFestivalEvent(festivalId, eventType);
+      const roleGroup = await resolveMetricsRole(req);
+      const recorded = await db.recordFestivalEvent(festivalId, eventType, roleGroup);
       if (!recorded) {
         return res.status(404).json({ error: 'Festival no encontrado' });
       }
@@ -2082,7 +2102,8 @@ function registerServer(app) {
         // El registro del click es best-effort: si falla la métrica, el usuario
         // igual tiene que poder salir hacia la página oficial.
         try {
-          await db.recordFestivalEvent(festivalId, eventType);
+          const roleGroup = await resolveMetricsRole(req);
+          await db.recordFestivalEvent(festivalId, eventType, roleGroup);
         } catch (metricError) {
           console.error(`Error registrando métrica ${eventType}:`, metricError.message);
         }
@@ -2119,8 +2140,23 @@ function registerServer(app) {
     if (!db.METRIC_RANGES.includes(days)) {
       return res.status(400).json({ error: 'Rango inválido. Usá 7, 30 o 90 días.' });
     }
+
+    // Por defecto admin/dev queda afuera de las métricas; si el admin los
+    // activa, el frontend manda roles=anonymous,user,admin.
+    let roles = Array.from(db.DEFAULT_METRIC_ROLES);
+    if (req.query.roles !== undefined) {
+      const parsed = String(req.query.roles || '')
+        .split(',')
+        .map(role => role.trim())
+        .filter(Boolean);
+      if (parsed.some(role => !db.METRIC_ROLE_GROUPS.includes(role))) {
+        return res.status(400).json({ error: 'Rol de métrica inválido' });
+      }
+      roles = Array.from(new Set(parsed));
+    }
+
     try {
-      const metrics = await db.getFestivalMetrics(days);
+      const metrics = await db.getFestivalMetrics(days, roles);
       res.json(metrics);
     } catch (err) {
       console.error('Error leyendo métricas de festivales:', err.message);

@@ -75,10 +75,14 @@ async function main() {
   let q = state.queries[0];
   assert.ok(q.sql.startsWith('INSERT INTO public.festival_metrics_daily'), 'usa UPSERT diario');
   assert.strictEqual(q.sql.includes('sonar'), false, 'el id del festival no se interpola en el SQL');
-  assert.deepStrictEqual(q.params, ['sonar', 'festival_view']);
-  assert.match(q.sql, /ON CONFLICT \(festival_id, day, event_type\)/);
+  assert.deepStrictEqual(q.params, ['sonar', 'festival_view', 'anonymous']);
+  assert.match(q.sql, /ON CONFLICT \(festival_id, day, event_type, role_group\)/);
   assert.match(q.sql, /NOW\(\) AT TIME ZONE 'UTC'\)::date/, 'el día se calcula en UTC');
   assert.match(q.sql, /count = festival_metrics_daily\.count \+ 1/);
+
+  reset();
+  assert.strictEqual(await db.recordFestivalEvent('sonar', 'website_click', 'admin'), true);
+  assert.strictEqual(state.queries[0].params[2], 'admin', 'guarda el grupo de rol');
 
   reset({ festivalFound: false });
   assert.strictEqual(await db.recordFestivalEvent('no-existe', 'ticket_click'), false, 'festival inexistente devuelve false');
@@ -86,6 +90,7 @@ async function main() {
 
   await assert.rejects(() => db.recordFestivalEvent('sonar', 'otro_evento'), /evento inválido/);
   await assert.rejects(() => db.recordFestivalEvent('', 'festival_view'), /festivalId inválido/);
+  await assert.rejects(() => db.recordFestivalEvent('sonar', 'festival_view', 'raro'), /rol de métrica inválido/);
 
   // ---------- Totales y ranking ----------
   reset({
@@ -101,6 +106,7 @@ async function main() {
   });
   const metrics = await db.getFestivalMetrics(30);
   assert.strictEqual(metrics.days, 30);
+  assert.deepStrictEqual(metrics.roles, ['anonymous', 'user'], 'por defecto excluye admin/dev');
   assert.deepStrictEqual(metrics.totals, { festivalViews: 120, ticketClicks: 8, websiteClicks: 15, all: 143 });
   assert.strictEqual(metrics.festivals.length, 2);
   assert.deepStrictEqual(metrics.festivals[0], {
@@ -115,10 +121,22 @@ async function main() {
   assert.strictEqual(metrics.festivals[1].total, 58);
   const totalsQuery = state.queries.find(item => item.sql.startsWith('SELECT event_type, COALESCE(SUM(count)'));
   const rankingQuery = state.queries.find(item => item.sql.startsWith('SELECT f.id, f.name, f.dates'));
-  assert.deepStrictEqual(totalsQuery.params, [30]);
-  assert.deepStrictEqual(rankingQuery.params, [30]);
+  assert.deepStrictEqual(totalsQuery.params, [30, ['anonymous', 'user']]);
+  assert.deepStrictEqual(rankingQuery.params, [30, ['anonymous', 'user']]);
+  assert.match(totalsQuery.sql, /role_group = ANY\(\$2::text\[\]\)/);
+  assert.match(rankingQuery.sql, /m\.role_group = ANY\(\$2::text\[\]\)/);
   assert.match(rankingQuery.sql, /FILTER \(WHERE m\.event_type = 'festival_view'\)/);
   assert.match(rankingQuery.sql, /ORDER BY SUM\(m\.count\) DESC/);
+
+  // El admin puede activar todos los roles o solo algunos.
+  reset();
+  const withAdmin = await db.getFestivalMetrics(30, ['anonymous', 'user', 'admin']);
+  assert.deepStrictEqual(withAdmin.roles, ['anonymous', 'user', 'admin']);
+  assert.deepStrictEqual(state.queries[0].params, [30, ['anonymous', 'user', 'admin']]);
+
+  reset();
+  const anonymousOnly = await db.getFestivalMetrics(30, ['anonymous']);
+  assert.deepStrictEqual(anonymousOnly.roles, ['anonymous']);
 
   // Rango inválido cae a 30; los rangos permitidos se respetan.
   reset();
@@ -127,6 +145,8 @@ async function main() {
   assert.strictEqual((await db.getFestivalMetrics(999)).days, 30);
   assert.deepStrictEqual(db.METRIC_RANGES, [7, 30, 90]);
   assert.deepStrictEqual(db.FESTIVAL_METRIC_EVENTS, ['festival_view', 'ticket_click', 'website_click']);
+  assert.deepStrictEqual(db.METRIC_ROLE_GROUPS, ['anonymous', 'user', 'admin']);
+  assert.deepStrictEqual(db.DEFAULT_METRIC_ROLES, ['anonymous', 'user']);
 
   // ---------- Website para redirects ----------
   reset();
@@ -149,7 +169,13 @@ async function main() {
   assert.ok(appJs.includes('/go/entradas/'), 'el botón de entradas pasa por /go/entradas');
   assert.ok(appJs.includes('/go/sitio/'), 'el link de sitio oficial pasa por /go/sitio');
 
-  console.log('OK: métricas de interés por festival (UPSERT, ranking, redirects y rewrite).');
+  // ---------- Filtros de rol en el admin ----------
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('data-metrics-role="anonymous" checked'), 'Anónimos viene activado');
+  assert.ok(indexHtml.includes('data-metrics-role="user" checked'), 'Usuarios viene activado');
+  assert.ok(indexHtml.includes('data-metrics-role="admin">'), 'Admin/Dev viene desactivado por defecto');
+
+  console.log('OK: métricas de interés por festival (UPSERT con rol, ranking, redirects y filtros).');
 }
 
 main().catch((error) => {

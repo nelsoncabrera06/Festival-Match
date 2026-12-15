@@ -44,6 +44,7 @@ let adminFlyerCandidatesData = []; // Cache de candidatas a flyer para admin
 let currentAdminFestivalSearch = ''; // Filtro de la tabla de Festivales del admin
 let currentUsersTab = 'users'; // Sub-tab de Usuarios: users | newsletter
 let currentMetricsDays = 30; // Rango del tab Métricas del admin: 7 | 30 | 90
+let currentMetricsRoles = ['anonymous', 'user']; // Admin/Dev excluido por defecto
 let flyerManualFestivalId = ''; // Festival elegido en "Cargar flyer a mano"
 let userToDelete = null; // Usuario pendiente de eliminar
 
@@ -298,6 +299,7 @@ function cacheElements() {
   elements.adminMetricsSummary = document.getElementById('admin-metrics-summary');
   elements.adminMetricsContent = document.getElementById('admin-metrics-content');
   elements.adminMetricsRangeBtns = document.querySelectorAll('[data-metrics-days]');
+  elements.adminMetricsRoleChecks = document.querySelectorAll('[data-metrics-role]');
   elements.adminFlyers = document.getElementById('admin-flyers');
   elements.adminFlyersPendingBadge = document.getElementById('admin-flyers-pending-badge');
   elements.flyerManualToggle = document.getElementById('flyer-manual-toggle');
@@ -604,6 +606,17 @@ function setupEventListeners() {
       if (![7, 30, 90].includes(days)) return;
       currentMetricsDays = days;
       elements.adminMetricsRangeBtns.forEach(b => b.classList.toggle('active', b === btn));
+      loadAdminMetrics();
+    });
+  });
+
+  elements.adminMetricsRoleChecks?.forEach(check => {
+    check.addEventListener('change', () => {
+      const order = ['anonymous', 'user', 'admin'];
+      currentMetricsRoles = order.filter(role => {
+        const input = document.querySelector(`[data-metrics-role="${role}"]`);
+        return input && input.checked;
+      });
       loadAdminMetrics();
     });
   });
@@ -1043,6 +1056,14 @@ function renderAdminMetrics(data) {
 async function loadAdminMetrics() {
   if (!isUserAdmin || !elements.adminMetricsContent) return;
 
+  if (currentMetricsRoles.length === 0) {
+    elements.adminMetricsSummary.innerHTML = '';
+    elements.adminMetricsContent.innerHTML = `
+      <div class="admin-empty">Seleccioná al menos un rol para ver las métricas.</div>
+    `;
+    return;
+  }
+
   elements.adminMetricsSummary.innerHTML = '';
   elements.adminMetricsContent.innerHTML = `
     <div class="admin-loading">
@@ -1051,10 +1072,12 @@ async function loadAdminMetrics() {
     </div>
   `;
 
+  const rolesParam = encodeURIComponent(currentMetricsRoles.join(','));
   try {
-    const response = await fetch(`/api/admin/festival-metrics?days=${currentMetricsDays}`, {
-      credentials: 'include'
-    });
+    const response = await fetch(
+      `/api/admin/festival-metrics?days=${currentMetricsDays}&roles=${rolesParam}`,
+      { credentials: 'include' }
+    );
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Error al cargar métricas');
     renderAdminMetrics(data);

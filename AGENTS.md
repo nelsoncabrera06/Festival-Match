@@ -423,6 +423,7 @@ soporte irregular de salida estructurada), aunque sirven para una comparación p
 - [x] `GET /api/admin/festival-metrics?days=7|30|90` (requireAuth + requireAdmin) devuelve totales y ranking por festival. Tab **Métricas** en el admin con tarjetas resumen, selector de rango y tabla con barra relativa al top. Sin librerías de gráficos.
 - [x] `/go/entradas` hoy redirige a `festivals.website`; cuando se agregue `tickets_url` para afiliados solo cambia el destino, no el tracking.
 - [x] Tests `npm run test:metrics`; `test:festivals`, `test:approval`, `test:newsletter` y `test:radar` siguen pasando. SQL validado contra Supabase con `ROLLBACK`.
+- [x] **Métricas por rol (15/12/2026):** `migrations/029_festival_metrics_roles.sql` aplicada. `festival_metrics_daily` ahora tiene `role_group` (`anonymous`/`user`/`admin`, parte de la PK); se registran todos los eventos. El rol se resuelve en el servidor desde la cookie de sesión (`getSession` ahora devuelve `role`), sin confiar en el cliente; los visitantes sin sesión cuentan como `anonymous`. En Admin → Métricas hay checkboxes Anónimos (on), Usuarios (on) y Admin/Dev (off por defecto); el endpoint acepta `roles=anonymous,user,admin`. Se borró la fila vieja de prueba (4 vistas de Awakenings que quedaron como anonymous antes de la migración).
 - [ ] **Siguiente paso (no empezado):** investigar 5 festivales con más clics y ticketeras con programa de afiliados; agregar `tickets_url` + aviso de afiliación.
 
 ### Flyers: detección de candidatas + confirmación humana (30/11/2026)

@@ -3,6 +3,14 @@
 Instrucciones persistentes para cualquier sesión de AI (o persona) que trabaje en este repo.
 **Actualizar el checklist de migración al avanzar.** Es la única fuente de verdad del estado del proyecto.
 
+### Radar de lineups — fuentes JSON (22/12/2026)
+
+- [x] Parookaville carga la grilla por JS desde `https://www.parookaville.com/search/artist?region=GB&language=en&page=1&limit=120&preFilter%5B%5D=festival-17` (48 artistas). El HTML de `/en/line-up` solo tiene "Line-Up so far · Subject to changes."; por eso la propuesta 51 quedó como error de extracción (`partial` sin artistas) y se rechazó.
+- [x] `server/lineupHtml.js`: `jsonToRelevantText()` / `analyzeRelevantJson()` convierten respuestas `application/json` con `items` de artistas en texto `Line-Up · Nombre · Nombre…` (separador `·` para que sobreviva a `normalizeRelevantText`) y calculan el mismo hash relevante v2.
+- [x] `scripts/lineup-sweep.js`: si `contentType === 'application/json'` usa el analizador JSON; no busca candidatas a flyer en JSON. Tests nuevos en `npm run test:sweep` (extracción, hash estable, `scanRows` con JSON).
+- [x] Propuesta 54 aprobada a mano (48 artistas, `partial`, sin tocar fechas ni entradas) porque el radar todavía no leía la API.
+- [x] `migrations/030_parookaville_json_source.sql`: cambia `lineup_source_url` de Parookaville a la API y resetea la línea base de `festival_source_checks`. **Aplicar DESPUÉS de deployar el código** (el código viejo leería el JSON como HTML). Validada con `ROLLBACK`.
+
 ### Radar de lineups — propuestas sin cambios (07/12/2026)
 
 - [x] **Bug de fechas corregido:** `server/dateRange.js` ahora interpreta dos fines de semana

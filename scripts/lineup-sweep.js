@@ -10,8 +10,8 @@ const path = require('path');
 const { Client } = require('pg');
 const { fetchSource } = require('../server/lineupSourceFetcher');
 const {
-  MAX_FLYER_CANDIDATES, RELEVANT_HASH_VERSION, analyzeRelevantContent, analyzeVisibleText,
-  extractImageCandidates, extractTitle, findLineupHits, htmlToVisibleText,
+  MAX_FLYER_CANDIDATES, RELEVANT_HASH_VERSION, analyzeRelevantContent, analyzeRelevantJson,
+  analyzeVisibleText, extractImageCandidates, extractTitle, findLineupHits, htmlToVisibleText,
   refineTriageWithLineup,
 } = require('../server/lineupHtml');
 const { isCheckDue, nextCheckAt } = require('../server/sourceSchedule');
@@ -301,24 +301,30 @@ async function scanRows(rows, { concurrency = 2, now = new Date(), fetch = fetch
             etag: fetched.etag, lastModified: fetched.lastModified,
           };
         } else {
-          const html = fetched.body.toString('utf8');
-          const visibleText = htmlToVisibleText(html);
-          const relevant = analyzeRelevantContent(html);
+          const bodyText = fetched.body.toString('utf8');
+          // Fuentes JSON (por ejemplo la API oficial de Parookaville): la grilla
+          // viene como items de artistas, se convierte a texto plano y se hashea
+          // igual que el contenido relevante de una página HTML.
+          const jsonRelevant = fetched.contentType === 'application/json'
+            ? analyzeRelevantJson(bodyText)
+            : null;
+          const visibleText = jsonRelevant ? jsonRelevant.text : htmlToVisibleText(bodyText);
+          const relevant = jsonRelevant || analyzeRelevantContent(bodyText);
           const lineupHits = findLineupHits(visibleText, row.lineup);
           const analysis = refineTriageWithLineup(
-            analyzeVisibleText(visibleText, extractTitle(html)),
+            analyzeVisibleText(visibleText, jsonRelevant ? '' : extractTitle(bodyText)),
             lineupHits,
           );
           // Candidatas a flyer: solo cuando el texto no muestra el lineup (el
           // caso NOS Alive: el cartel es una imagen y los nombres no están en el
           // HTML). El admin las confirma desde el panel.
           const hasFlyer = Boolean(row.flyer && String(row.flyer).trim());
-          const flyerCandidates = shouldLookForFlyer(analysis, lineupHits, hasFlyer)
-            ? extractImageCandidates(html, {
+          const flyerCandidates = jsonRelevant ? [] : (shouldLookForFlyer(analysis, lineupHits, hasFlyer)
+            ? extractImageCandidates(bodyText, {
               pageUrl: fetched.finalUrl || row.lineupSourceUrl,
               year: targetYearOf(row),
             })
-            : [];
+            : []);
           result = {
             id: row.id, name: row.name, sourceUrl: row.lineupSourceUrl,
             startedAt, durationMs: Date.now() - startMs, status: fetched.status,

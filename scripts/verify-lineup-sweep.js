@@ -5,11 +5,11 @@ const assert = require('assert');
 const crypto = require('crypto');
 const { fetchSource, isPublicAddress, resolvePublic, validateUrl } = require('../server/lineupSourceFetcher');
 const {
-  RELEVANT_HASH_VERSION, analyzeHtml, analyzeRelevantContent, extractImageCandidates,
-  extractTitle, findLineupHits, htmlToRelevantText, htmlToVisibleText, normalizeForMatch,
-  refineTriageWithLineup,
+  RELEVANT_HASH_VERSION, analyzeHtml, analyzeRelevantContent, analyzeRelevantJson,
+  extractImageCandidates, extractTitle, findLineupHits, htmlToRelevantText, htmlToVisibleText,
+  jsonToRelevantText, normalizeForMatch, refineTriageWithLineup,
 } = require('../server/lineupHtml');
-const { formatDate, formatDateTime, parseArgs, renderMarkdown } = require('./lineup-sweep');
+const { formatDate, formatDateTime, parseArgs, renderMarkdown, scanRows } = require('./lineup-sweep');
 
 async function main() {
   for (const address of [
@@ -209,6 +209,49 @@ async function main() {
     resolve: async () => [{ address: '8.8.8.8', family: 4 }],
     request: async () => ({ status: 200, headers: { 'content-type': 'image/png' }, body: Buffer.from('x') }),
   }), /Content-Type no permitido/);
+
+  // Fuentes JSON (API de Parookaville): el sweep convierte los items en texto
+  // con nombres separados por "·" y los hashea igual que el HTML relevante.
+  const parooJson = JSON.stringify({
+    count: 3,
+    items: [
+      { type: 'artist', label: 'Steve Aoki', properties: { name: 'Steve Aoki', day: [59] } },
+      { type: 'artist', label: 'Calvin Harris', properties: { name: 'Calvin Harris', day: [61] } },
+      { type: 'artist', label: 'Dimitri Vegas', properties: { name: 'Dimitri Vegas', day: [61] } },
+    ],
+  });
+  assert.strictEqual(
+    jsonToRelevantText(parooJson),
+    'Line-Up · Steve Aoki · Calvin Harris · Dimitri Vegas',
+  );
+  assert.strictEqual(jsonToRelevantText('{"items":[]}'), null);
+  assert.strictEqual(jsonToRelevantText('no es json'), null);
+  assert.strictEqual(jsonToRelevantText('{"items":[{"foo":"bar"}]}'), null);
+  const jsonRelevantA = analyzeRelevantJson(parooJson);
+  const jsonRelevantB = analyzeRelevantJson(parooJson.replace('"day":[59]', '"day":[60]'));
+  const jsonRelevantC = analyzeRelevantJson(parooJson.replaceAll('Steve Aoki', 'Steve Aoki & Friends'));
+  assert.strictEqual(jsonRelevantA.hash, jsonRelevantB.hash, 'metadatos volátiles no cambian el hash');
+  assert.notStrictEqual(jsonRelevantA.hash, jsonRelevantC.hash, 'un cambio de nombre cambia el hash');
+  assert.strictEqual(jsonRelevantA.hashVersion, RELEVANT_HASH_VERSION);
+  assert.match(jsonRelevantA.text, /Steve Aoki · Calvin Harris/);
+
+  // scanRows con una respuesta application/json: triage con artistas visibles,
+  // texto relevante con los nombres y sin candidatas a flyer (no hay HTML).
+  const jsonScan = await scanRows([{
+    id: 'parookaville', name: 'Parookaville', lineupSourceUrl: 'https://source.example/api',
+    lineup: ['Steve Aoki', 'Calvin Harris', 'Dimitri Vegas'], dates: '2027', startsOn: null,
+    endsOn: null, lineupStatus: 'partial', state: null, flyer: null,
+  }], {
+    fetch: async () => ({
+      status: 200, contentType: 'application/json', bytes: parooJson.length,
+      hash: 'rawhash', body: Buffer.from(parooJson), etag: null, lastModified: null,
+      finalUrl: 'https://source.example/api',
+    }),
+  });
+  assert.strictEqual(jsonScan[0].triage, 'candidate_html');
+  assert.match(jsonScan[0].relevantText, /Steve Aoki/);
+  assert.strictEqual(jsonScan[0].lineupArtistMatched, 3);
+  assert.deepStrictEqual(jsonScan[0].flyerCandidates, []);
 
   console.log('OK: lineup sweep valida destinos, redirecciones, tipos de contenido, hash y CLI.');
 }

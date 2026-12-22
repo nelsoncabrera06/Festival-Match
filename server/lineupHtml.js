@@ -301,6 +301,48 @@ function analyzeRelevantContent(html) {
   };
 }
 
+// Algunas webs cargan la grilla por JavaScript desde una API JSON (Parookaville:
+// /search/artist?... devuelve { items: [...] }). El HTML de la página no tiene
+// los nombres, así que para esas fuentes el sweep convierte el JSON en texto
+// plano con los artistas separados por "·" (un separador que sobrevive a
+// normalizeRelevantText, que colapsa espacios y saltos de línea).
+// Devuelve null si el JSON no tiene una lista de artistas reconocible.
+function jsonToRelevantText(bodyText) {
+  let data;
+  try { data = JSON.parse(String(bodyText ?? '')); } catch { return null; }
+  const items = Array.isArray(data)
+    ? data
+    : (data && typeof data === 'object' && Array.isArray(data.items) ? data.items : null);
+  if (!items || !items.length) return null;
+
+  const names = [];
+  const seen = new Set();
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const props = item.properties && typeof item.properties === 'object' ? item.properties : null;
+    const raw = (props && (props.name || props.title)) || item.name || item.label || item.title;
+    if (typeof raw !== 'string') continue;
+    const name = raw.trim();
+    if (!name) continue;
+    const key = name.normalize('NFC').toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+  }
+  if (!names.length) return null;
+  return `Line-Up · ${names.join(' · ')}`;
+}
+
+function analyzeRelevantJson(bodyText) {
+  const text = jsonToRelevantText(bodyText);
+  if (!text) return null;
+  return {
+    text: normalizeRelevantText(text).slice(0, MAX_EXCERPT_CHARS),
+    hash: hashRelevantText(text),
+    hashVersion: RELEVANT_HASH_VERSION,
+  };
+}
+
 // Corrige el triage léxico con evidencia dura: cuántos artistas del catálogo
 // aparecen en el texto. Un triage que dice "candidato" con 0/N artistas es un
 // falso positivo (contenido por JavaScript, edición equivocada o página de
@@ -348,7 +390,7 @@ module.exports = {
   MAX_EXCERPT_CHARS,
   MAX_FLYER_CANDIDATES,
   RELEVANT_HASH_VERSION,
-  analyzeHtml, analyzeRelevantContent, analyzeVisibleText, decodeHtmlEntities, extractTitle,
+  analyzeHtml, analyzeRelevantContent, analyzeRelevantJson, analyzeVisibleText, decodeHtmlEntities, extractTitle,
   extractImageCandidates, findLineupHits, hashRelevantText, htmlToRelevantText,
-  htmlToVisibleText, normalizeForMatch, normalizeRelevantText, refineTriageWithLineup,
+  htmlToVisibleText, jsonToRelevantText, normalizeForMatch, normalizeRelevantText, refineTriageWithLineup,
 };

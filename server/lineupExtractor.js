@@ -19,9 +19,9 @@ const crypto = require('crypto');
 
 const { MAX_EXCERPT_CHARS, normalizeForMatch } = require('./lineupHtml');
 const { parseDateRange } = require('./dateRange');
+const { DEFAULT_MODEL, DEFAULT_PRICING } = require('./aiModels');
 
 const EXTRACTION_SCHEMA_VERSION = 1;
-const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const MAX_ARTISTS = 300;
 const MAX_EVIDENCE = 5;
@@ -32,14 +32,10 @@ const DEFAULT_MAX_COMPLETION_TOKENS = 8000;
 // ofrece para aprobación rápida. No bloquea nada por sí solo.
 const MIN_CONFIDENCE_FOR_REVIEW = 0.6;
 
-// Precio en USD por token de `deepseek/deepseek-v4.1-flash-1017` en OpenRouter
-// (consultado el 08/11/2026). Es solo para estimar el costo en el reporte: si
-// el modelo cambia, se actualiza acá y el cálculo sigue siendo aproximado.
-const PRICING_PER_TOKEN = {
-  prompt: 0.000000006,
-  completion: 0.0000005,
-  cacheRead: 0.000000005,
-};
+// Precio en USD por token. El modelo elegido en Admin -> IA trae su precio
+// desde OpenRouter y se pasa como `pricing`; este es el fallback del modelo
+// default (se mantiene igual para no cambiar los reportes históricos).
+const PRICING_PER_TOKEN = DEFAULT_PRICING;
 
 const LINEUP_STATUSES = ['confirmed', 'partial', 'unannounced'];
 const TICKET_STATUSES = ['on_sale', 'presale', 'sold_out', 'coming_soon', 'not_mentioned'];
@@ -253,7 +249,7 @@ function buildFlyerPrompt({ festival, imageUrl }) {
 }
 
 async function extractFromFlyer({
-  festival, imageUrl, apiKey, model = DEFAULT_MODEL, fetchImpl,
+  festival, imageUrl, apiKey, model = DEFAULT_MODEL, pricing, fetchImpl,
   timeoutMs = 60000,
 } = {}) {
   if (!imageUrl) throw new Error('El festival no tiene flyer confirmado.');
@@ -273,7 +269,7 @@ async function extractFromFlyer({
   const messages = buildFlyerPrompt({ festival, imageUrl });
   const response = await requestProposal({ apiKey, model, messages, fetchImpl, timeoutMs });
   const validation = validateExtraction(response.extraction, { festival, observation });
-  const usage = estimateCost(response.usage);
+  const usage = estimateCost(response.usage, pricing);
   const warnings = [...validation.warnings];
   if (response.format === 'json_object') {
     warnings.push('El proveedor no aceptó el esquema estricto: se usó json_object.');
@@ -588,15 +584,19 @@ function isUnchangedProposal(proposal, festival = {}) {
   return true;
 }
 
-function estimateCost(usage) {
+function estimateCost(usage, pricing = PRICING_PER_TOKEN) {
   if (!usage) return null;
+  const rates = pricing && typeof pricing === 'object' ? pricing : {};
+  const promptRate = Number.isFinite(Number(rates.prompt)) ? Number(rates.prompt) : PRICING_PER_TOKEN.prompt;
+  const completionRate = Number.isFinite(Number(rates.completion)) ? Number(rates.completion) : PRICING_PER_TOKEN.completion;
+  const cacheRate = Number.isFinite(Number(rates.cacheRead)) ? Number(rates.cacheRead) : PRICING_PER_TOKEN.cacheRead;
   const prompt = Number(usage.prompt_tokens) || 0;
   const completion = Number(usage.completion_tokens) || 0;
   const cached = Number(usage.prompt_tokens_details?.cached_tokens ?? usage.cache_read_input_tokens) || 0;
   const billablePrompt = Math.max(prompt - cached, 0);
-  const cost = billablePrompt * PRICING_PER_TOKEN.prompt
-    + cached * PRICING_PER_TOKEN.cacheRead
-    + completion * PRICING_PER_TOKEN.completion;
+  const cost = billablePrompt * promptRate
+    + cached * cacheRate
+    + completion * completionRate;
   return {
     promptTokens: prompt,
     completionTokens: completion,

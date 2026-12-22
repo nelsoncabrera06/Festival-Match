@@ -23,7 +23,8 @@
     "test:dates": "node scripts/verify-date-range.js",
     "test:storage": "node scripts/verify-flyer-storage.js",
     "test:newsletter": "node scripts/verify-newsletter.js",
-    "test:metrics": "node scripts/verify-festival-metrics.js"
+    "test:metrics": "node scripts/verify-festival-metrics.js",
+    "test:ai": "node scripts/verify-ai-settings.js"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",

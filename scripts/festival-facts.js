@@ -30,12 +30,13 @@ const {
   requestFacts, validateFacts,
 } = require('../server/festivalFactsExtractor');
 const { DEFAULT_MODEL, estimateCost } = require('../server/lineupExtractor');
+const { getAiConfig } = require('../server/aiSettings');
 
 const USAGE = `Uso: node scripts/festival-facts.js [opciones]
 
   --festival=<id>       revisa un solo festival en hiatus
   --limit=<n>           máximo de festivales a revisar (1-20, default 10)
-  --model=<id>          modelo de OpenRouter (default ${DEFAULT_MODEL})
+  --model=<id>          override puntual (default: modelo elegido en Admin -> IA o ${DEFAULT_MODEL})
   --apply               guarda propuestas en festival_fact_proposals
   --json-out=<ruta>     guarda el reporte JSON (lo usa el workflow)
   --report-out=<ruta>   guarda un Markdown simple (debug local)
@@ -296,7 +297,7 @@ function factsChanged(festival, facts) {
 }
 
 async function analyzeFestival(festival, {
-  apiKey, model, fetchImpl = fetchSource, requestImpl = requestFacts, requestFetchImpl,
+  apiKey, model, pricing, fetchImpl = fetchSource, requestImpl = requestFacts, requestFetchImpl,
 }) {
   const targetYear = targetYearOf(festival);
   const firstUrl = festival.website || festival.lineupSourceUrl;
@@ -344,7 +345,7 @@ async function analyzeFestival(festival, {
     // modelo recibiera la URL de OpenRouter con el fetcher del radar.
     const response = await requestImpl({ apiKey, model, messages, fetchImpl: requestFetchImpl });
     const validation = validateFacts(response.extraction, { festival });
-    const usage = estimateCost(response.usage);
+    const usage = estimateCost(response.usage, pricing);
     if (usage) {
       for (const key of Object.keys(usageTotal)) usageTotal[key] += usage[key] || 0;
     }
@@ -616,6 +617,17 @@ async function main(argv = process.argv.slice(2)) {
   const client = databaseClient();
   try {
     await client.connect();
+    let model = options.model;
+    let pricing;
+    if (model === DEFAULT_MODEL) {
+      try {
+        const config = await getAiConfig((sql, params) => client.query(sql, params));
+        model = config.model;
+        pricing = config.pricing || undefined;
+      } catch (error) {
+        console.error(`Aviso: no se pudo leer el modelo configurado (${error.message}); se usa ${model}.`);
+      }
+    }
     const festivals = await loadHiatusFestivals(client, options);
     if (!festivals.length) {
       console.error(options.festival
@@ -641,7 +653,7 @@ async function main(argv = process.argv.slice(2)) {
     for (const festival of festivals) {
       let result;
       try {
-        result = await analyzeFestival(festival, { apiKey, model: options.model });
+        result = await analyzeFestival(festival, { apiKey, model, pricing });
       } catch (error) {
         result = {
           ok: false, festival, targetYear: targetYearOf(festival),
@@ -681,7 +693,7 @@ async function main(argv = process.argv.slice(2)) {
     const report = {
       mode: options.apply ? 'apply' : 'dry-run',
       generatedAt: new Date().toISOString(),
-      model: options.model,
+      model,
       schemaVersion: FACTS_SCHEMA_VERSION,
       summary,
       results,

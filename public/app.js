@@ -45,6 +45,13 @@ let currentAdminFestivalSearch = ''; // Filtro de la tabla de Festivales del adm
 let currentUsersTab = 'users'; // Sub-tab de Usuarios: users | newsletter
 let currentMetricsDays = 30; // Rango del tab Métricas del admin: 7 | 30 | 90
 let currentMetricsRoles = ['anonymous', 'user']; // Admin/Dev excluido por defecto
+let adminAiState = null; // Estado del tab IA (modelo actual, fallback, hasKey)
+let adminAiCatalog = null; // Catálogo de OpenRouter (solo modelos compatibles)
+let adminAiCatalogError = null; // Error al consultar el catálogo
+let adminAiCatalogLoading = false;
+let adminAiSelected = null; // Modelo seleccionado en la lista (antes de guardar)
+let adminAiSearch = ''; // Buscador de modelos
+let adminAiStatusMessage = null; // { type: 'ok'|'error', text }
 let flyerManualFestivalId = ''; // Festival elegido en "Cargar flyer a mano"
 let userToDelete = null; // Usuario pendiente de eliminar
 
@@ -300,6 +307,15 @@ function cacheElements() {
   elements.adminMetricsContent = document.getElementById('admin-metrics-content');
   elements.adminMetricsRangeBtns = document.querySelectorAll('[data-metrics-days]');
   elements.adminMetricsRoleChecks = document.querySelectorAll('[data-metrics-role]');
+  elements.adminAiSection = document.getElementById('admin-ai-section');
+  elements.adminAiCurrent = document.getElementById('admin-ai-current');
+  elements.adminAiSearch = document.getElementById('admin-ai-search');
+  elements.adminAiRefresh = document.getElementById('admin-ai-refresh');
+  elements.adminAiCatalogNote = document.getElementById('admin-ai-catalog-note');
+  elements.adminAiList = document.getElementById('admin-ai-list');
+  elements.adminAiSave = document.getElementById('admin-ai-save');
+  elements.adminAiReset = document.getElementById('admin-ai-reset');
+  elements.adminAiStatus = document.getElementById('admin-ai-status');
   elements.adminFlyers = document.getElementById('admin-flyers');
   elements.adminFlyersPendingBadge = document.getElementById('admin-flyers-pending-badge');
   elements.flyerManualToggle = document.getElementById('flyer-manual-toggle');
@@ -630,6 +646,19 @@ function setupEventListeners() {
     });
   });
   elements.adminFacts?.addEventListener('click', handleAdminFactClick);
+
+  // Admin - modelo de IA del radar
+  elements.adminAiSearch?.addEventListener('input', (event) => {
+    adminAiSearch = event.target.value || '';
+    renderAdminAiCatalog();
+  });
+  elements.adminAiRefresh?.addEventListener('click', () => {
+    adminAiSelected = null;
+    loadAdminAi({ refreshCatalog: true });
+  });
+  elements.adminAiList?.addEventListener('click', handleAdminAiListClick);
+  elements.adminAiSave?.addEventListener('click', saveAdminAiModel);
+  elements.adminAiReset?.addEventListener('click', resetAdminAiModel);
 
   // Admin - buscador de la tabla de Festivales
   elements.adminFestivalsSearch?.addEventListener('input', (event) => {
@@ -1086,6 +1115,280 @@ async function loadAdminMetrics() {
     elements.adminMetricsContent.innerHTML = `
       <div class="admin-error">${escapeHtml(err.message || 'Error al cargar métricas')}</div>
     `;
+  }
+}
+
+// ==========================================
+// Admin - Modelo de IA del radar (22/12/2026)
+// ==========================================
+// El modelo elegido se guarda en app_settings y lo leen los extractores. El
+// catálogo sale de OpenRouter (endpoint del backend, con caché de 10 min) y ya
+// viene filtrado a modelos con visión y response_format. El precio es USD por
+// token en OpenRouter; en el panel se muestra por 1M de tokens.
+
+function formatAiPricePerMillion(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '—';
+  const perMillion = number * 1e6;
+  if (perMillion === 0) return '$0';
+  const digits = perMillion >= 1 ? 2 : perMillion >= 0.01 ? 3 : 5;
+  return '$' + perMillion.toFixed(digits).replace(/\.?0+$/, '');
+}
+
+function formatAiPricing(pricing) {
+  if (!pricing || typeof pricing !== 'object') return 'precio no informado';
+  const prompt = formatAiPricePerMillion(pricing.prompt);
+  const completion = formatAiPricePerMillion(pricing.completion);
+  if (prompt === '—' && completion === '—') return 'precio no informado';
+  return `${prompt} entrada / ${completion} salida por 1M tokens`;
+}
+
+function adminAiSourceLabel(source) {
+  if (source === 'panel') return 'elegido en el panel';
+  if (source === 'env') return 'variable de entorno LINEUP_AI_MODEL';
+  return 'default del código';
+}
+
+function renderAdminAiCatalog() {
+  if (!elements.adminAiList) return;
+  const note = elements.adminAiCatalogNote;
+  const list = elements.adminAiList;
+
+  if (adminAiCatalogLoading) {
+    if (note) note.textContent = 'Consultando modelos disponibles en OpenRouter...';
+    list.innerHTML = `
+      <div class="admin-loading">
+        <div class="mini-loader"></div>
+        <span>Cargando catálogo...</span>
+      </div>
+    `;
+    updateAdminAiActions();
+    return;
+  }
+  if (adminAiCatalogError) {
+    if (note) note.textContent = '';
+    list.innerHTML = `<div class="admin-error">${escapeHtml(adminAiCatalogError)}</div>`;
+    updateAdminAiActions();
+    return;
+  }
+  const models = adminAiCatalog && Array.isArray(adminAiCatalog.models) ? adminAiCatalog.models : [];
+  if (!models.length) {
+    if (note) note.textContent = '';
+    list.innerHTML = '<div class="admin-empty">OpenRouter no devolvió modelos compatibles.</div>';
+    updateAdminAiActions();
+    return;
+  }
+
+  const query = String(adminAiSearch || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const filtered = models.filter((model) => {
+    if (!query) return true;
+    const haystack = `${model.id || ''} ${model.label || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return haystack.includes(query);
+  });
+  const MAX_VISIBLE = 100;
+  const visible = filtered.slice(0, MAX_VISIBLE);
+  const currentModel = adminAiState && adminAiState.current ? adminAiState.current.model : null;
+
+  if (note) {
+    const countText = query
+      ? `${filtered.length} de ${models.length} modelos compatibles coinciden con la búsqueda.`
+      : `${models.length} modelos compatibles con el radar (requieren visión y response_format).`;
+    const limitText = filtered.length > MAX_VISIBLE ? ` Mostrando los primeros ${MAX_VISIBLE}: afiná la búsqueda.` : '';
+    note.textContent = `${countText}${limitText}`;
+  }
+
+  if (!filtered.length) {
+    list.innerHTML = '<div class="admin-empty">Ningún modelo coincide con la búsqueda.</div>';
+    updateAdminAiActions();
+    return;
+  }
+
+  list.innerHTML = visible.map((model) => {
+    const isCurrent = currentModel === model.id;
+    const isSelected = adminAiSelected === model.id;
+    return `
+      <button type="button" class="admin-ai-option${isSelected ? ' selected' : ''}${isCurrent ? ' current' : ''}"
+        data-ai-model="${escapeHtml(model.id)}" aria-pressed="${isSelected ? 'true' : 'false'}">
+        <span class="admin-ai-option-main">
+          <strong>${escapeHtml(model.label || model.id)}</strong>
+          <code>${escapeHtml(model.id)}</code>
+        </span>
+        <span class="admin-ai-option-meta">
+          ${isCurrent ? '<span class="admin-ai-badge admin-ai-badge-current">Actual</span>' : ''}
+          ${model.vision ? '<span class="admin-ai-badge">Visión</span>' : ''}
+          ${model.structuredOutputs ? '<span class="admin-ai-badge">Structured</span>' : ''}
+          <span class="admin-ai-option-price">${escapeHtml(formatAiPricing(model.pricing))}</span>
+        </span>
+      </button>
+    `;
+  }).join('');
+  updateAdminAiActions();
+}
+
+function updateAdminAiActions() {
+  const currentModel = adminAiState && adminAiState.current ? adminAiState.current.model : null;
+  if (elements.adminAiSave) {
+    elements.adminAiSave.disabled = !adminAiSelected
+      || !adminAiCatalog
+      || !Array.isArray(adminAiCatalog.models)
+      || adminAiSelected === currentModel;
+  }
+  if (elements.adminAiReset) {
+    elements.adminAiReset.disabled = !adminAiState || !adminAiState.current || adminAiState.current.source === 'default';
+  }
+  const status = elements.adminAiStatus;
+  if (!status) return;
+  if (adminAiStatusMessage) {
+    status.textContent = adminAiStatusMessage.text;
+    status.className = `admin-ai-status${adminAiStatusMessage.type ? ` ${adminAiStatusMessage.type}` : ''}`;
+    return;
+  }
+  if (adminAiSelected && adminAiSelected !== currentModel && adminAiCatalog && Array.isArray(adminAiCatalog.models)) {
+    const selected = adminAiCatalog.models.find((model) => model.id === adminAiSelected);
+    status.textContent = `Seleccionado sin guardar: ${selected ? selected.label : adminAiSelected}`;
+    status.className = 'admin-ai-status';
+    return;
+  }
+  status.textContent = '';
+  status.className = 'admin-ai-status';
+}
+
+function renderAdminAi() {
+  if (!elements.adminAiCurrent) return;
+
+  if (!adminAiState) {
+    elements.adminAiCurrent.innerHTML = adminAiCatalogLoading
+      ? '<div class="admin-loading"><div class="mini-loader"></div><span>Cargando configuración...</span></div>'
+      : '';
+    renderAdminAiCatalog();
+    return;
+  }
+
+  const current = adminAiState.current || {};
+  const fallback = adminAiState.fallback || {};
+  const updated = current.updatedAt
+    ? ` · actualizado ${new Date(current.updatedAt).toLocaleString('es-ES')}`
+    : '';
+  const resetText = fallback.model && current.source !== 'default'
+    ? `<span>Si se resetea: ${escapeHtml(fallback.model)}</span>`
+    : '';
+  const keyWarning = adminAiState.hasKey
+    ? ''
+    : '<p class="admin-ai-warning">Falta OPENROUTER_API_KEY en el servidor: las extracciones van a fallar hasta cargarla.</p>';
+
+  elements.adminAiCurrent.innerHTML = `
+    <div class="admin-ai-card">
+      <span class="admin-ai-card-label">Modelo activo</span>
+      <strong class="admin-ai-card-name">${escapeHtml(current.label || current.model || '—')}</strong>
+      <code class="admin-ai-card-id">${escapeHtml(current.model || '—')}</code>
+      <div class="admin-ai-card-meta">
+        <span>Origen: ${escapeHtml(adminAiSourceLabel(current.source))}${escapeHtml(updated)}</span>
+        <span>Precio: ${escapeHtml(formatAiPricing(current.pricing))}</span>
+        ${resetText}
+      </div>
+      ${keyWarning}
+    </div>
+  `;
+
+  renderAdminAiCatalog();
+}
+
+function handleAdminAiListClick(event) {
+  const option = event.target.closest('[data-ai-model]');
+  if (!option) return;
+  adminAiSelected = option.dataset.aiModel || null;
+  adminAiStatusMessage = null;
+  renderAdminAiCatalog();
+}
+
+async function loadAdminAi({ refreshCatalog = false } = {}) {
+  if (!isUserAdmin || !elements.adminAiSection) return;
+
+  adminAiStatusMessage = null;
+  const needsCatalog = !adminAiCatalog || refreshCatalog || Boolean(adminAiCatalogError);
+  adminAiCatalogLoading = needsCatalog;
+  renderAdminAi();
+
+  const statePromise = fetch('/api/admin/ai-model', { credentials: 'include' })
+    .then(async (response) => ({ ok: response.ok, data: await response.json().catch(() => ({})) }))
+    .catch((err) => ({ ok: false, data: { error: err.message || 'Error de red' } }));
+  const catalogPromise = needsCatalog
+    ? fetch(`/api/admin/ai-models${refreshCatalog ? '?refresh=1' : ''}`, { credentials: 'include' })
+      .then(async (response) => ({ ok: response.ok, data: await response.json().catch(() => ({})) }))
+      .catch((err) => ({ ok: false, data: { error: err.message || 'Error de red' } }))
+    : Promise.resolve(null);
+
+  const [stateResult, catalogResult] = await Promise.all([statePromise, catalogPromise]);
+  adminAiCatalogLoading = false;
+
+  if (catalogResult) {
+    if (catalogResult.ok) {
+      adminAiCatalog = catalogResult.data;
+      adminAiCatalogError = null;
+    } else {
+      adminAiCatalog = null;
+      adminAiCatalogError = (catalogResult.data && catalogResult.data.error) || 'No se pudo consultar OpenRouter.';
+    }
+  }
+
+  if (!stateResult.ok) {
+    adminAiState = null;
+    adminAiCatalogError = adminAiCatalogError || (stateResult.data && stateResult.data.error) || 'No se pudo leer el modelo de IA.';
+    renderAdminAi();
+    return;
+  }
+
+  adminAiState = stateResult.data;
+  const models = (adminAiCatalog && adminAiCatalog.models) || [];
+  if (!adminAiSelected || !models.some((model) => model.id === adminAiSelected)) {
+    adminAiSelected = (adminAiState.current && adminAiState.current.model) || null;
+  }
+  renderAdminAi();
+}
+
+async function saveAdminAiModel() {
+  if (!adminAiSelected || !adminAiState) return;
+  adminAiStatusMessage = { type: '', text: 'Guardando modelo...' };
+  if (elements.adminAiSave) elements.adminAiSave.disabled = true;
+  updateAdminAiActions();
+  try {
+    const response = await fetch('/api/admin/ai-model', {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: adminAiSelected }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'No se pudo guardar el modelo');
+    adminAiState = data;
+    adminAiSelected = (data.current && data.current.model) || adminAiSelected;
+    adminAiStatusMessage = { type: 'ok', text: 'Modelo guardado. Se usa en la próxima corrida del radar y en "Extraer flyer".' };
+    renderAdminAi();
+  } catch (err) {
+    adminAiStatusMessage = { type: 'error', text: err.message || 'No se pudo guardar el modelo' };
+    updateAdminAiActions();
+  }
+}
+
+async function resetAdminAiModel() {
+  if (!adminAiState) return;
+  adminAiStatusMessage = { type: '', text: 'Restableciendo...' };
+  if (elements.adminAiReset) elements.adminAiReset.disabled = true;
+  updateAdminAiActions();
+  try {
+    const response = await fetch('/api/admin/ai-model', {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'No se pudo restablecer el modelo');
+    adminAiState = data;
+    adminAiSelected = (data.current && data.current.model) || adminAiSelected;
+    adminAiStatusMessage = { type: 'ok', text: 'Volviste al modelo por defecto.' };
+    renderAdminAi();
+  } catch (err) {
+    adminAiStatusMessage = { type: 'error', text: err.message || 'No se pudo restablecer el modelo' };
+    updateAdminAiActions();
   }
 }
 
@@ -1982,6 +2285,9 @@ function switchAdminTab(tab) {
   if (elements.adminMetricsSection) {
     elements.adminMetricsSection.style.display = tab === 'metrics' ? 'block' : 'none';
   }
+  if (elements.adminAiSection) {
+    elements.adminAiSection.style.display = tab === 'ai' ? 'block' : 'none';
+  }
   if (elements.adminUsersSection) {
     elements.adminUsersSection.style.display = tab === 'users' ? 'block' : 'none';
   }
@@ -2008,6 +2314,9 @@ function switchAdminTab(tab) {
   }
   if (tab === 'metrics') {
     loadAdminMetrics();
+  }
+  if (tab === 'ai') {
+    loadAdminAi();
   }
   if (tab === 'users') {
     switchUsersTab(currentUsersTab);

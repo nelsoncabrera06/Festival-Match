@@ -73,6 +73,10 @@ const db = require('./db');
 const auth = require('./auth');
 const { buildRolloverReport } = require('./rolloverReport');
 const { extractFromFlyer } = require('./lineupExtractor');
+const { loadOpenRouterCatalog } = require('./aiModels');
+const {
+  getAdminAiState, getAiConfig, resetAiConfig, saveAiConfig,
+} = require('./aiSettings');
 const { uploadFlyer } = require('./supabaseStorage');
 const {
   buildNewsletter, renderUnsubscribePage, unsubscribeUrlFor, verifyUnsubscribeToken,
@@ -144,6 +148,10 @@ function spotifyOAuthCookieOptions() {
  * aporta las rutas y los servicios, y los engancha a la app que le pasen.
  */
 function registerServer(app) {
+
+  // Helper para leer/escribir el modelo de IA en app_settings. Usa el pool de
+  // db (serverless) y se comparte entre el tab IA y "Extraer flyer".
+  const aiSettingsQuery = (sql, params) => db.pool.query(sql, params);
 
   // ==========================================
   // PAGINA PRINCIPAL
@@ -880,10 +888,13 @@ function registerServer(app) {
         return res.status(400).json({ error: 'El festival no tiene un flyer confirmado.' });
       }
 
+      const aiConfig = await getAiConfig(aiSettingsQuery, { env: process.env });
       const result = await extractFromFlyer({
         festival,
         imageUrl: festival.flyer,
         apiKey: process.env.OPENROUTER_API_KEY,
+        model: aiConfig.model,
+        pricing: aiConfig.pricing || undefined,
       });
 
       if (!result.ok) {
@@ -2161,6 +2172,69 @@ function registerServer(app) {
     } catch (err) {
       console.error('Error leyendo métricas de festivales:', err.message);
       res.status(500).json({ error: 'Error al leer las métricas' });
+    }
+  });
+
+  // ==========================================
+  // ADMIN - Modelo de IA del radar (22/12/2026)
+  // ==========================================
+  //
+  // El modelo se guarda en app_settings (key ai_model) y lo leen el extractor
+  // semanal, "Extraer flyer" y festival-facts. El catálogo de OpenRouter se
+  // consulta desde el servidor (evita CORS y expone solo lo necesario) y se
+  // filtra a modelos con visión + response_format. Solo se guarda un id que
+  // exista en ese catálogo: el panel no puede apuntar a algo inexistente.
+  app.get('/api/admin/ai-model', auth.requireAuth, requireAdmin, async (req, res) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      res.json(await getAdminAiState(aiSettingsQuery, process.env));
+    } catch (err) {
+      console.error('Error leyendo modelo de IA:', err.message);
+      res.status(500).json({ error: 'Error al leer el modelo de IA' });
+    }
+  });
+
+  app.get('/api/admin/ai-models', auth.requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const catalog = await loadOpenRouterCatalog({ force: req.query.refresh === '1' });
+      res.set('Cache-Control', 'no-store');
+      res.json(catalog);
+    } catch (err) {
+      console.error('Error consultando catálogo de OpenRouter:', err.message);
+      res.status(502).json({ error: `No se pudo consultar OpenRouter: ${err.message}` });
+    }
+  });
+
+  app.patch('/api/admin/ai-model', auth.requireAuth, requireAdmin, async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const modelId = typeof body.model === 'string' ? body.model.trim() : '';
+    if (!modelId) return res.status(400).json({ error: 'Falta el modelo.' });
+    try {
+      const catalog = await loadOpenRouterCatalog();
+      const entry = catalog.models.find((model) => model.id === modelId);
+      if (!entry) {
+        return res.status(400).json({
+          error: 'Ese modelo no está disponible o no es compatible (requiere visión y response_format).',
+        });
+      }
+      await saveAiConfig(aiSettingsQuery, entry, proposalReviewer(req));
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, ...(await getAdminAiState(aiSettingsQuery, process.env)) });
+    } catch (err) {
+      const status = err.statusCode || 500;
+      if (status >= 500) console.error('Error guardando modelo de IA:', err.message);
+      res.status(status).json({ error: err.message || 'Error al guardar el modelo de IA' });
+    }
+  });
+
+  app.delete('/api/admin/ai-model', auth.requireAuth, requireAdmin, async (req, res) => {
+    try {
+      await resetAiConfig(aiSettingsQuery);
+      res.set('Cache-Control', 'no-store');
+      res.json({ success: true, ...(await getAdminAiState(aiSettingsQuery, process.env)) });
+    } catch (err) {
+      console.error('Error restableciendo modelo de IA:', err.message);
+      res.status(500).json({ error: 'Error al restablecer el modelo de IA' });
     }
   });
 

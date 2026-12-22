@@ -438,6 +438,7 @@
               </button>
               <button class="admin-tab-btn" data-admin-tab="facts">Datos de festival</button>
               <button class="admin-tab-btn" data-admin-tab="metrics">Métricas</button>
+              <button class="admin-tab-btn" data-admin-tab="ai">IA</button>
             </div>
           </div>
 
@@ -609,6 +610,35 @@
           </div>
 
           <!-- Seccion: Usuarios -->
+          <!-- Seccion: Modelo de IA del radar -->
+          <div id="admin-ai-section" class="admin-section" style="display: none;">
+            <div class="admin-ai-header">
+              <div>
+                <h4>Modelo de IA del radar</h4>
+                <p class="admin-proposals-help">
+                  Se usa para extraer lineups del texto, del flyer y los datos de festivales.
+                  El cambio aplica en la próxima corrida semanal y en "Extraer flyer", sin deploy.
+                </p>
+              </div>
+            </div>
+            <div id="admin-ai-current" class="admin-ai-current"></div>
+            <div class="admin-ai-picker">
+              <label for="admin-ai-search" class="admin-ai-label">Elegí un modelo de OpenRouter</label>
+              <div class="admin-ai-search-row">
+                <input type="search" id="admin-ai-search" class="search-input"
+                  placeholder="Buscar por nombre o id (ej. deepseek)..." autocomplete="off" aria-label="Buscar modelo">
+                <button type="button" id="admin-ai-refresh" class="btn-secondary">Actualizar lista</button>
+              </div>
+              <p id="admin-ai-catalog-note" class="admin-ai-note"></p>
+              <div id="admin-ai-list" class="admin-ai-list"></div>
+            </div>
+            <div class="admin-ai-actions">
+              <button type="button" id="admin-ai-save" class="btn-primary" disabled>Guardar modelo</button>
+              <button type="button" id="admin-ai-reset" class="btn-secondary">Volver al default</button>
+              <span id="admin-ai-status" class="admin-ai-status" role="status"></span>
+            </div>
+          </div>
+
           <div id="admin-users-section" class="admin-section active">
             <div class="admin-subtabs">
               <button type="button" class="admin-subtab active" data-users-tab="users">Usuarios</button>

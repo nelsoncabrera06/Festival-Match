@@ -20,6 +20,7 @@ const {
   MIN_CONFIDENCE_FOR_REVIEW, buildPrompt, buildProposalRecord, estimateCost,
   isUnchangedProposal, requestProposal, validateExtraction,
 } = require('../server/lineupExtractor');
+const { getAiConfig } = require('../server/aiSettings');
 
 const USAGE = `Uso: node scripts/lineup-extract.js [opciones]
 
@@ -29,7 +30,7 @@ const USAGE = `Uso: node scripts/lineup-extract.js [opciones]
   --festival=<id>       limita la extracción a un festival
   --observation=<id>    procesa una sola observación
   --limit=<n>           máximo de observaciones por corrida (1-10, default 5)
-  --model=<id>          modelo de OpenRouter (default ${DEFAULT_MODEL})
+  --model=<id>          override puntual (default: modelo elegido en Admin -> IA o ${DEFAULT_MODEL})
   --json-out=<ruta>     guarda el reporte JSON local
   --report-out=<ruta>   guarda el reporte Markdown (lo usa el workflow)
   --help                muestra esta ayuda
@@ -150,7 +151,7 @@ async function loadPendingObservations(client, options) {
 
 // Una extracción: prompt, llamada, parseo y validación. Todo inyectable para
 // poder testear sin red ni base de datos.
-async function extractOne({ festival, observation }, { apiKey, model, fetchImpl } = {}) {
+async function extractOne({ festival, observation }, { apiKey, model, pricing, fetchImpl } = {}) {
   if (!observation.excerpt || !observation.excerpt.trim()) {
     return { skipped: true, reason: 'la observación no tiene extracto de texto' };
   }
@@ -158,7 +159,7 @@ async function extractOne({ festival, observation }, { apiKey, model, fetchImpl 
   try {
     const response = await requestProposal({ apiKey, model, messages, fetchImpl });
     const validation = validateExtraction(response.extraction, { festival, observation });
-    const usage = estimateCost(response.usage);
+    const usage = estimateCost(response.usage, pricing);
     const warnings = [...validation.warnings];
     if (response.format === 'json_object') {
       warnings.push('El proveedor no aceptó el esquema estricto: se usó json_object.');
@@ -358,6 +359,20 @@ async function main(argv = process.argv.slice(2)) {
   const client = databaseClient();
   try {
     await client.connect();
+    // Modelo efectivo: --model puntual > selección guardada en Admin -> IA >
+    // LINEUP_AI_MODEL > default del código. Si la tabla de settings todavía no
+    // existe, getAiConfig cae al fallback sin romper la corrida.
+    let model = options.model;
+    let pricing;
+    if (model === DEFAULT_MODEL) {
+      try {
+        const config = await getAiConfig((sql, params) => client.query(sql, params));
+        model = config.model;
+        pricing = config.pricing || undefined;
+      } catch (error) {
+        console.error(`Aviso: no se pudo leer el modelo configurado (${error.message}); se usa ${model}.`);
+      }
+    }
     const pending = await loadPendingObservations(client, options);
     if (!pending.length) {
       console.error(options.observation
@@ -384,7 +399,7 @@ async function main(argv = process.argv.slice(2)) {
     let saveErrors = 0;
 
     for (const item of pending) {
-      const result = await extractOne(item, { apiKey, model: options.model });
+      const result = await extractOne(item, { apiKey, model, pricing });
       summary.analyzed += result.skipped ? 0 : 1;
       if (result.skipped) {
         summary.skipped += 1;
@@ -516,7 +531,7 @@ async function main(argv = process.argv.slice(2)) {
     const report = {
       mode: options.apply ? 'apply' : 'dry-run',
       generatedAt: new Date().toISOString(),
-      model: options.model,
+      model,
       schemaVersion: EXTRACTION_SCHEMA_VERSION,
       summary: { ...summary, saveErrors },
       results,

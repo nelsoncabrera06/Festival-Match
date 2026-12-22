@@ -3,6 +3,18 @@
 Instrucciones persistentes para cualquier sesión de AI (o persona) que trabaje en este repo.
 **Actualizar el checklist de migración al avanzar.** Es la única fuente de verdad del estado del proyecto.
 
+### Selector de modelo de IA para el radar (22/12/2026)
+
+- [x] **Problema:** el modelo de extracción estaba fijo en `DEFAULT_MODEL` (`deepseek/deepseek-v4.1-flash-1017`) en `server/lineupExtractor.js`; cambiarlo requería editar código/deploy (y el workflow semanal no pasaba `--model`).
+- [x] `migrations/031_app_settings.sql` (aplicada en Supabase 22/12/2026): tabla `public.app_settings (key, value JSONB, updated_at, updated_by)` con RLS sin policies y sin permisos para `anon`/`authenticated`. Aditiva; la lectura tolera que falte.
+- [x] `server/aiModels.js`: catálogo dinámico desde `https://openrouter.ai/api/v1/models` (público, sin key), cacheado 10 min por instancia, filtrado a modelos con visión (`input_modalities` incluye `image`) y `response_format`. Incluye `DEFAULT_MODEL`, `DEFAULT_PRICING` y normalización de precios por token.
+- [x] `server/aiSettings.js`: guarda/lee/resetea el modelo en `app_settings` (key `ai_model`, valor `{ model, label, pricing }`). Prioridad: `--model` del CLI > panel > `LINEUP_AI_MODEL` > default.
+- [x] Consumidores: `scripts/lineup-extract.js` (workflow semanal), `scripts/festival-facts.js` y `POST /api/admin/festivals/:id/extract-flyer-lineup` leen el modelo elegido; `estimateCost` acepta el precio del modelo elegido (fallback al histórico).
+- [x] Endpoints admin (requireAuth + requireAdmin): `GET /api/admin/ai-model` (estado, fallback, hasKey), `GET /api/admin/ai-models` (catálogo cacheado; `?refresh=1`), `PATCH /api/admin/ai-model` (valida contra el catálogo), `DELETE /api/admin/ai-model` (vuelve al fallback).
+- [x] Admin: nuevo tab **IA** con modelo activo/origen/precio, buscador y lista de modelos compatibles, guardar y volver al default. Sin key: aviso visible (no se expone).
+- [x] Tests: `npm run test:ai` (catálogo, caché, prioridad, fallback, `app_settings`, costo con precio de 1214); pasa el resto de la suite. `test:dates` tiene una falla previa no relacionada (falta fixture para "30 Julio - 1 Agosto 2027").
+- [ ] **Pendiente después del deploy:** elegir `deepseek/deepseek-v4.1-flash-1214` en Admin -> IA y guardar (la tabla quedó vacía: sigue el default 1017 hasta que se guarde).
+
 ### Radar de lineups — fuentes JSON (22/12/2026)
 
 - [x] Parookaville carga la grilla por JS desde `https://www.parookaville.com/search/artist?region=GB&language=en&page=1&limit=120&preFilter%5B%5D=festival-17` (48 artistas). El HTML de `/en/line-up` solo tiene "Line-Up so far · Subject to changes."; por eso la propuesta 51 quedó como error de extracción (`partial` sin artistas) y se rechazó.
@@ -10,6 +22,7 @@ Instrucciones persistentes para cualquier sesión de AI (o persona) que trabaje 
 - [x] `scripts/lineup-sweep.js`: si `contentType === 'application/json'` usa el analizador JSON; no busca candidatas a flyer en JSON. Tests nuevos en `npm run test:sweep` (extracción, hash estable, `scanRows` con JSON).
 - [x] Propuesta 54 aprobada a mano (48 artistas, `partial`, sin tocar fechas ni entradas) porque el radar todavía no leía la API.
 - [x] `migrations/030_parookaville_json_source.sql`: cambia `lineup_source_url` de Parookaville a la API y resetea la línea base de `festival_source_checks`. **Aplicada en Supabase el 22/12/2026** después del push/deploy. Dry run posterior: 48/48 artistas en texto, `candidate_html`, hash guardado como línea base en la próxima corrida.
+- [ ] **Idea futura (no empezada): nota por festival para el extractor.** Campo tipo `festivals.lineup_source_note` editable en el admin y concatenado al prompt del extractor (no reemplaza al system prompt). Ejemplos: "la grilla está solo en el flyer", "dice Line-Up so far → partial", "la página muestra la edición anterior", "fechas en DD.MM". Aclaración: ayuda a interpretar lo que hay en el texto, pero no inventa artistas que no están en la fuente; para fuentes que cargan por JS la solución es la URL correcta (como Parookaville 030) o visión.
 
 ### Radar de lineups — propuestas sin cambios (07/12/2026)
 

@@ -9,7 +9,7 @@ Instrucciones persistentes para cualquier sesión de AI (o persona) que trabaje 
 - [x] `server/lineupHtml.js`: `jsonToRelevantText()` / `analyzeRelevantJson()` convierten respuestas `application/json` con `items` de artistas en texto `Line-Up · Nombre · Nombre…` (separador `·` para que sobreviva a `normalizeRelevantText`) y calculan el mismo hash relevante v2.
 - [x] `scripts/lineup-sweep.js`: si `contentType === 'application/json'` usa el analizador JSON; no busca candidatas a flyer en JSON. Tests nuevos en `npm run test:sweep` (extracción, hash estable, `scanRows` con JSON).
 - [x] Propuesta 54 aprobada a mano (48 artistas, `partial`, sin tocar fechas ni entradas) porque el radar todavía no leía la API.
-- [x] `migrations/030_parookaville_json_source.sql`: cambia `lineup_source_url` de Parookaville a la API y resetea la línea base de `festival_source_checks`. **Aplicar DESPUÉS de deployar el código** (el código viejo leería el JSON como HTML). Validada con `ROLLBACK`.
+- [x] `migrations/030_parookaville_json_source.sql`: cambia `lineup_source_url` de Parookaville a la API y resetea la línea base de `festival_source_checks`. **Aplicada en Supabase el 22/12/2026** después del push/deploy. Dry run posterior: 48/48 artistas en texto, `candidate_html`, hash guardado como línea base en la próxima corrida.
 
 ### Radar de lineups — propuestas sin cambios (07/12/2026)
 
